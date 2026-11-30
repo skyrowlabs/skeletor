@@ -31,7 +31,13 @@
       "their tree-permission refusal graded red with a counted streak, and its reason printed to the cron log (read 2026-11-23)": "Declined on purpose, and the print half is already here. This template's drainer runs in the operator's own checkout (no per-job worktree), so off-base or dirty is usually the owner mid-work, not a fault, and grading it red would page for that. It records `declined` with the reason, and finish() prints it. Re-check if per-job isolation is ported: a refusal in a tree the job owns is a fault and should be red.",
       "re-firing a job refused over an unpushed base once the base is pushed (read 2026-11-23)": "Nothing to land on. No job here refuses over unpushed commits on the base branch, so there is no refusal to re-fire. Re-check if such a refusal is added.",
       "grading a run the release lock held back as held rather than red (read 2026-11-23)": "This template ships no release lock and no withheld push, and its ledger outcomes are ok, declined and failed. Re-check if a release lock is ported.",
-      "their release-train gate waiver, early-release train reports and sentry-pulse job (read 2026-11-23)": "That product's own release procedure and production monitoring. Not a mechanism."
+      "their release-train gate waiver, early-release train reports and sentry-pulse job (read 2026-11-23)": "That product's own release procedure and production monitoring. Not a mechanism.",
+      "their Slack inbox poller, Slack session runner and slack-drain lane, with the retired agent-slack label (read 2026-11-30)": "That product's own owner-to-agent channel. Not a mechanism.",
+      "keeping a retired intake label in the intake set so self-merging lanes go on skipping the issues it filed (read 2026-11-30)": "Nothing to land on. This template's drain.py opens a pull request and never merges, so no lane is self-merging and a retired label has nothing to be kept off. Re-check if an auto-merging drainer is ported.",
+      "a quiet_noops job flag: a poller's clean no-op writes a heartbeat instead of a ledger row (read 2026-11-30)": "No producer here. jobs.py ships no high-frequency poller, so no ledger fills with no-op rows. Re-check when a job runs more often than hourly.",
+      "their on-demand job keeping a live long-heartbeat Kuma monitor in status reconciliation (read 2026-11-30)": "This template's status.py carries no Kuma monitor reconciliation. Not a mechanism here.",
+      "their drainer's run_drain split into refusal and fallback helpers (read 2026-11-30)": "A complexity refactor of behaviour already recorded above (the tree-permission refusal, read 2026-11-23); no new mechanism.",
+      "their commits rule naming regen-bot.yml as a third chore emitter (read 2026-11-30)": "That product's own bot. The harvested half, docs: decided by who wrote the prose and not by path, is unchanged upstream."
     }
   }
 }
