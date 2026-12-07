@@ -37,7 +37,8 @@
       "a quiet_noops job flag: a poller's clean no-op writes a heartbeat instead of a ledger row (read 2026-11-30)": "No producer here. jobs.py ships no high-frequency poller, so no ledger fills with no-op rows. Re-check when a job runs more often than hourly.",
       "their on-demand job keeping a live long-heartbeat Kuma monitor in status reconciliation (read 2026-11-30)": "This template's status.py carries no Kuma monitor reconciliation. Not a mechanism here.",
       "their drainer's run_drain split into refusal and fallback helpers (read 2026-11-30)": "A complexity refactor of behaviour already recorded above (the tree-permission refusal, read 2026-11-23); no new mechanism.",
-      "their commits rule naming regen-bot.yml as a third chore emitter (read 2026-11-30)": "That product's own bot. The harvested half, docs: decided by who wrote the prose and not by path, is unchanged upstream."
+      "their commits rule naming regen-bot.yml as a third chore emitter (read 2026-11-30)": "That product's own bot. The harvested half, docs: decided by who wrote the prose and not by path, is unchanged upstream.",
+      "train-reports --run failing a job that ran but is still owed (read 2026-12-07)": "Part of the early-release train reports declined on 2026-11-23; this template ships no train-reports command. The principle, that a clean exit with no report is not a pass, is already the exit contract in scripts/output.py."
     }
   }
 }
