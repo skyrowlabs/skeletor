@@ -217,7 +217,8 @@ def scaffold_only() -> bool:
 
     scaffolded = scaffolded_paths()
     found = [path.relative_to(PROJECT_ROOT).as_posix() for path in TESTS_DIR.rglob("test_*.py")]
-    return scaffolded is not None and bool(found) and all(rel in scaffolded for rel in found)
+    # A set test, since `all` here is the `test all` command.
+    return scaffolded is not None and bool(found) and set(found) <= scaffolded
 
 
 def spawning_test_files() -> int:
