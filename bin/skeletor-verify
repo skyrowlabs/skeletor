@@ -173,7 +173,10 @@ def git_in(tree: Path, *args: str) -> Tuple[int, str]:
     return run(["git", *args], cwd=tree)
 
 
-def toolchain() -> List[str]:
+TEMPLATE_REQUIREMENTS = SKELETOR / "template" / "core" / "scripts" / "requirements.txt"
+
+
+def toolchain(requirements: Path = TEMPLATE_REQUIREMENTS) -> List[str]:
     """The template's own exact pins, so the gates run the versions it ships.
 
     Read from `template/core/scripts/requirements.txt` rather than listed here:
@@ -189,7 +192,6 @@ def toolchain() -> List[str]:
     `reportAssignmentType` errors that shipped red in every `governed` and
     `agentic` scaffold while this file stayed green.
     """
-    requirements = SKELETOR / "template" / "core" / "scripts" / "requirements.txt"
     pinned = [
         line.strip()
         for line in requirements.read_text(encoding="utf-8").splitlines()
@@ -198,14 +200,14 @@ def toolchain() -> List[str]:
     return pinned + EXTRA_PACKAGES
 
 
-def make_venv(workdir: Path, quiet: bool) -> Path:
+def make_venv(workdir: Path, quiet: bool, packages: Optional[List[str]] = None, name: str = ".venv-shared") -> Path:
     """One venv, shared by every tree.
 
     The packages are tree-independent, and a venv per tier is three pip installs
     to learn the same thing once.
     """
-    VENV_PACKAGES = toolchain()
-    venv = workdir / ".venv-shared"
+    VENV_PACKAGES = packages if packages is not None else toolchain()
+    venv = workdir / name
     if not quiet:
         print(f"   creating shared venv ({', '.join(VENV_PACKAGES)}) …")
     subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True, capture_output=True)
@@ -12428,14 +12430,21 @@ def product_scripts_gate(workdir: Path, venv_python: Path) -> List[Result]:
     return [Result(label, not problems, time.time() - started, "\n".join(problems))]
 
 
-def self_tree_gate(venv_python: Path) -> Result:
+def self_tree_gate(workdir: Path, venv_python: Path) -> Result:
     """This checkout's own unit suite, which no other gate here runs and CI runs after the push.
 
     A tag commit precedes the self-upgrade, so a root doc citing a file the release
     adds names a path this tree lacks: `v0.74.0` and `v0.77.0` went red that way.
     `check pre-push` itself cannot run here, because CI's clone has no merge driver.
+
+    It runs under this checkout's own pins, which are the last tag's render: the
+    shared venv holds the template's, and a pin bump would fail the tree's parity
+    test until a self-upgrade that needs a tag first (skyrowlabs/skeletor#10).
     """
     started = time.time()
+    own = toolchain(SKELETOR / "scripts" / "requirements.txt")
+    if sorted(own) != sorted(toolchain()):
+        venv_python = make_venv(workdir, True, own, ".venv-self-tree")
     code, output = run(
         [str(venv_python), "-m", "pytest", "tests/", "-m", "unit", "-q", "-p", "no:cacheprovider"], SKELETOR
     )
@@ -16393,7 +16402,7 @@ def main() -> int:
         step(lambda: product_scripts_gate(workdir, venv_python))
         step(lambda: green_stamp_gate(workdir, venv_python))
         step(lambda: node_product_gate(workdir, venv_python))
-        step(lambda: self_tree_gate(venv_python))
+        step(lambda: self_tree_gate(workdir, venv_python))
         step(lambda: pinned_ref_gate(workdir))
         step(lambda: version_badge_gate(workdir))
         step(lambda: unpinned_head_gate(workdir))
