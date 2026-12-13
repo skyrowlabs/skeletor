@@ -128,11 +128,17 @@ pytestmark = [pytest.mark.unit]
 `--ci` sets `{{CI_ENV_VAR}}=1`, under which an env-gate skip becomes a **failure**.
 That is the difference between "the suite passed" and "the suite ran".
 
+The coverage ratchet runs in `.github/workflows/coverage-nightly.yml`, so a drop
+is found the night after it merges. To find it before the merge instead, add a
+`./{{CLI}} test coverage` step to `ci.yml`'s unit job. That is opt-in because it
+costs every pull request: one tree measured a slower unit job, and a timing test
+that went red under it twice out of two runs.
+
 Full rules: [`docs/rules/testing.md`](rules/testing.md).
 
 ### Reproducing CI and the clock
 
-`{{CLI}} test clock-ahead <days>` runs a suite with the clock moved forward, to find a test that will break on a date before it does. It needs `time-machine`, which is not in `scripts/requirements.txt`, and prints `no subject` with the install line without it. Only this process shifts, so a child a test spawns keeps the real clock; the run says how many test files use `subprocess`.
+`{{CLI}} test clock-ahead <days>` runs a suite with the clock moved forward, to find a test that will break on a date before it does. It needs `time-machine`, from `scripts/requirements.txt`, and prints `no subject` without it, or when every test file is one skeletor wrote, since a green would then say nothing about this product. It names the scheduled suites it did not shift, so a `unit` run never reads as clearing them. Only this process shifts, so a child a test spawns keeps the real clock; the run says how many test files use `subprocess`.
 
 `{{CLI}} test like-ci` runs `ci.yml`'s unit job here as the runner does: each matrix interpreter (`--python` picks one), a venv built from `.github/actions/unit-setup`'s own install steps with no system site-packages, the job's own `run:` lines, and one CPU through `taskset`. `-- <pytest args>` runs a repro instead, and `--repeat N` loops it, which is what a race that only CI hits needs. It exits 2, naming the part, when this host cannot reproduce one (no interpreter for a leg, no `taskset`): a partial imitation is what it replaces. The steps run in a fresh copy of the tracked files at `tmp/like-ci/checkout/`, as the runner's checkout is, so an install step never writes into this tree; the venvs are cached under `tmp/like-ci/`, keyed by interpreter and install files.
 

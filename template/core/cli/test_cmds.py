@@ -211,6 +211,15 @@ def plant(patch: str, expect_red: str | None, expect_red_cmd: str | None) -> Non
     sys.exit(script("scripts/plant.py", str(patch), *named))
 
 
+def scaffold_only() -> bool:
+    """Whether every test file is in `.skeletor.json`; `False` when there is no manifest to ask."""
+    from scripts.manifest import scaffolded_paths
+
+    scaffolded = scaffolded_paths()
+    found = [path.relative_to(PROJECT_ROOT).as_posix() for path in TESTS_DIR.rglob("test_*.py")]
+    return scaffolded is not None and bool(found) and all(rel in scaffolded for rel in found)
+
+
 def spawning_test_files() -> int:
     """Test files importing `subprocess`, whose children keep the real clock."""
     return sum("subprocess" in path.read_text(encoding="utf-8") for path in TESTS_DIR.rglob("test_*.py"))
@@ -223,9 +232,17 @@ def clock_ahead(days: int, suite: str) -> None:
     """Run a suite with the clock DAYS ahead, to find what a date will break before it does."""
     if importlib.util.find_spec("time_machine") is None:
         no_subject("time-machine is not installed, so no clock can move")
-        detail(f"{sys.executable} -m pip install time-machine")
+        detail(f"{sys.executable} -m pip install -r scripts/requirements.txt")
+        sys.exit(EXIT_NO_SUBJECT)
+    if scaffold_only():
+        # Every test here is skeletor's, so a green would be about the scaffold and not this product (Dream Doll).
+        no_subject("scaffold only: every test file is one skeletor wrote, so no date of this product's is tested")
         sys.exit(EXIT_NO_SUBJECT)
     step(f"{suite} suite, {days} day(s) ahead")
+    unshifted = [marker for marker in scheduled_suites() if marker != suite]
+    if unshifted:
+        # A clock bug waited in `ui` while a `unit`-only run read as cleared (stash.flow).
+        detail(f"clock-ahead: {suite} only; not shifted: {', '.join(unshifted)}")
     children = spawning_test_files()
     detail(f"only this process shifted: {children} test file(s) use subprocess, and children keep the real clock")
     os.environ["CLOCK_AHEAD_DAYS"] = str(days)

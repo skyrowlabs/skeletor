@@ -12276,7 +12276,7 @@ def clock_ahead_gate(workdir: Path, venv_python: Path) -> Result:
         if isinstance(node, ast.Import) and any(alias.name == "time_machine" for alias in node.names):
             problems.append("clock_shift.py imports time_machine statically, which reddens a tree's type checker")
     code, output = run([*command, "30"], cwd=tree)
-    if code != 3 or "pip install time-machine" not in output:
+    if code != 3 or "pip install -r scripts/requirements.txt" not in output:
         problems.append(f"without time-machine: exit {code}, wanted 3 and the install line\n{output[-500:]}")
 
     machine = workdir / "clock" / "machine"
@@ -12290,19 +12290,25 @@ def clock_ahead_gate(workdir: Path, venv_python: Path) -> Result:
             time.time() - started,
             output,
         )
+    env = {"PYTHONPATH": str(machine)}
+    # Fresh, every test is skeletor's: a green here would be about the scaffold (Dream Doll).
+    code, output = run([*command, "30"], cwd=tree, env_extra=env)
+    if code != 3 or "scaffold only" not in output:
+        problems.append(f"a scaffold-only tree: exit {code}, wanted 3 naming scaffold only\n{output[-500:]}")
     expires = (datetime.date.today() + datetime.timedelta(days=10)).isoformat()
     (tree / "tests" / "test_bomb.py").write_text(
         "from datetime import date\n\nimport pytest\n\npytestmark = pytest.mark.unit\n"
         f"AT_IMPORT = date.today()\n\n\ndef test_not_expired():\n    assert AT_IMPORT < date.fromisoformat({expires!r})\n",
         encoding="utf-8",
     )
-    env = {"PYTHONPATH": str(machine)}
     near, near_output = run([*command, "1"], cwd=tree, env_extra=env)
     far, far_output = run([*command, "30"], cwd=tree, env_extra=env)
     if near != 0:
         problems.append(f"one day ahead should be green: exit {near}\n{near_output[-700:]}")
     if far != 1 or "test_not_expired" not in far_output:
         problems.append(f"a date read at import did not go red at +30: exit {far}\n{far_output[-700:]}")
+    if "not shifted:" not in far_output:
+        problems.append(f"a unit-only run did not name the scheduled suites it left unshifted:\n{far_output[:500]}")
     if not re.search(r"only this process shifted: [1-9]\d* test file", far_output):
         problems.append(f"the run did not say only this process shifted, with a count:\n{far_output[:500]}")
     return Result(
