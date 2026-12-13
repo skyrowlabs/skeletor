@@ -297,6 +297,12 @@ It refuses to run on a dirty tree or off `main`. An unattended pass that starts
 from uncommitted local edits cannot tell them from its own, and the first thing
 it would do is commit somebody's work in progress.
 
+Every change a pass makes, an upstream watermark included, goes on a branch with
+a PR — never a local commit on `main`, which nothing pushes or reviews. With
+`--agent` the tool switches the checkout back to `main` when the agent returns,
+and fails the run if it cannot, because a checkout left on the agent's branch
+makes the next scheduled pass refuse.
+
 ### Weekly, on this machine
 
 **This checkout schedules it through its own job registry**: skeletor is a

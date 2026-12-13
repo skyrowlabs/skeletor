@@ -747,7 +747,32 @@ def main() -> int:
     # Inherits stdio rather than capturing: this is normally run by a timer whose
     # journal IS the record, and a captured transcript printed after the fact is
     # one nobody reads at the moment it would have mattered.
-    return subprocess.run(["claude", "-p", prompt], cwd=str(SKELETOR), env=dict(os.environ)).returncode
+    code = subprocess.run(["claude", "-p", prompt], cwd=str(SKELETOR), env=dict(os.environ)).returncode
+    restored = return_to_release_branch()
+    if restored:
+        print(f"❌ {restored}")
+        return code or 1
+    return code
+
+
+def return_to_release_branch() -> Optional[str]:
+    """Put the checkout back on the release branch the agent started from, or say why not.
+
+    The agent works on a branch and opens a PR; left there, next week's
+    `refuse_if_unsafe` refuses to start. The tool restores it rather than the
+    prompt asking, because asking is what failed.
+    """
+    code, branch = run(["git", "rev-parse", "--abbrev-ref", "HEAD"])
+    if code == 0 and branch.strip() == RELEASE_BRANCH:
+        return None
+    code, output = run(["git", "switch", RELEASE_BRANCH])
+    if code != 0:
+        return (
+            f"the agent left the checkout on {branch.strip()!r} and it cannot be switched back to "
+            f"{RELEASE_BRANCH!r}, so the next scheduled pass will refuse:\n   {output.strip()}"
+        )
+    print(f"↩ left on {branch.strip()!r} by the agent; switched back to {RELEASE_BRANCH!r}")
+    return None
 
 
 if __name__ == "__main__":
