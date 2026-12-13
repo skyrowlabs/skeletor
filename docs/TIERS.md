@@ -43,6 +43,7 @@ and every piece pays for itself inside a week.
 | `ci.yml` with a gate job         | Draft PRs cost ~1 minute; ready PRs cost what they earn       |
 | One output module + a stream split | Status on stderr, payload on stdout — so `--json` is one line, not a code path |
 | `bug` capture command            | An out-of-scope bug leaves the session without widening it    |
+| `coverage-nightly.yml`           | The coverage ratchet `core` ships, run every night rather than never |
 
 **Cost**: about a day to internalise. The docs lifecycle is the only part with a
 learning curve, and `{{CLI}} docs file` removes most of it.
@@ -77,7 +78,6 @@ CI minutes start costing money.
 | `<cli> worktree`                      | A checkout per branch; refuses to drop unpushed commits    |
 | `template/governed/scripts/tree_lock.py` | Advisory holds, so jobs have a fact to refuse on           |
 | `check_workflow_drift.py` + allowlist | Two jobs that boot the stack cannot silently diverge       |
-| `coverage-nightly.yml`                | The expensive suites, off the pre-merge path               |
 | Skip + coverage ratchets              | Slippage becomes a number somebody has to change on purpose |
 | Dependabot + CODEOWNERS + templates   | Bumps that actually run the suite; issues that can be acted on |
 
