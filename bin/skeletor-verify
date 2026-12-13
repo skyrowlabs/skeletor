@@ -15857,6 +15857,38 @@ def _plant_swap(path: Path, old: str, new: str) -> str:
     return original
 
 
+#: An allowlist's commented example entry, `# <key>: "<reason>"`.
+_DOCUMENTED_EXAMPLE = re.compile(r"""^#[ \t]+([\w.-]+(?::[\w.-]+)*):[ \t]+(["'])(.+)\2[ \t]*$""", re.M)
+
+
+def plant_allowlists(target: Path) -> List[str]:
+    """Fill the allowlists the way adopters do, returning what was planted (sky-vault).
+
+    Every registered reporting job is held, the shape that broke a gate before
+    v0.81.2, and each documented example whose key names a file this tree has is
+    uncommented. An example naming a file the tree lacks is stale by design.
+    """
+    listed = subprocess.run(["git", "ls-files"], cwd=target, capture_output=True, text=True, check=True).stdout
+    names = {Path(rel).name for rel in listed.splitlines()}
+    planted = []
+    for path in sorted(target.rglob("*_allowlist.yaml")):
+        text = path.read_text(encoding="utf-8")
+        for found in _DOCUMENTED_EXAMPLE.finditer(text):
+            if found.group(1).split(":")[0] in names:
+                text = text.replace(found.group(0), found.group(0)[1:].lstrip(), 1)
+                planted.append(f"{path.name}: {found.group(1)}")
+        path.write_text(text, encoding="utf-8")
+    schedule = target / "scripts" / "reporting_schedule_allowlist.yaml"
+    jobs = target / "scripts" / "reporting" / "jobs.py"
+    if schedule.exists() and jobs.exists():
+        held = schedule.read_text(encoding="utf-8")
+        keys = re.findall(r'^\s+key="([^"]+)"', jobs.read_text(encoding="utf-8"), re.M)
+        added = [key for key in keys if not re.search(rf"^{re.escape(key)}:", held, re.M)]
+        schedule.write_text(held + "".join(f"{key}: 'planted: every registered job held'\n" for key in added), "utf-8")
+        planted += [f"{schedule.name}: {key}" for key in added]
+    return planted
+
+
 def adopter_tree_gate(tier: str, workdir: Path, venv_python: Path, pyright_ok: bool) -> List[Result]:
     """A tree holding the adopter's own command, script, workflow and gate passes, and is SEEN.
 
@@ -15907,6 +15939,9 @@ def adopter_tree_gate(tier: str, workdir: Path, venv_python: Path, pyright_ok: b
         if enrol is None:
             return [Result("adopter tree: jobs.py documents an AUTO_PUSH append", False, time.time() - started, "")]
         _plant_swap(jobs_py, closer, f"\n\n{enrol.group(1)}{closer}")
+    planted = plant_allowlists(target)
+    if not planted:
+        return [Result("adopter tree: no allowlist entry planted, so a filled allowlist went untested", False, 0.0, "")]
     # Amended, as product_package_gate does: one commit is what the tree asserts.
     run(["git", "add", "-A"], cwd=target)
     run(["git", "commit", "--amend", "--no-edit"], cwd=target)
@@ -15916,6 +15951,7 @@ def adopter_tree_gate(tier: str, workdir: Path, venv_python: Path, pyright_ok: b
     for gate in gates(target, venv_python, pyright_ok, adopted=True):
         gate.label = f"adopter tree: {gate.label}"
         results.append(gate)
+    results.append(Result(f"adopter tree: allowlists filled, {len(planted)} planted", True, 0.0, "\n".join(planted)))
 
     workflow = target / ".github" / "workflows" / "corpus.yml"
     command = target / package / "corpus.py"
