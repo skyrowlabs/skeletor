@@ -273,6 +273,15 @@ def parse_github_env(text: str) -> dict:
     return found
 
 
+def runner_defaults(work: Path) -> dict[str, str]:
+    """The runner's default variables that code branches on, for both imitations of a job.
+
+    `CI` alone is not the runner: rich reads `GITHUB_ACTIONS` at import and drew
+    escape codes into usage errors on CI only, red for three days (sky.boss).
+    """
+    return {"CI": "true", "GITHUB_ACTIONS": "true", "RUNNER_OS": "Linux", "GITHUB_WORKSPACE": str(work)}
+
+
 def _clean_env(venv: Path | None, work: Path) -> dict:
     """The caller's environment without this checkout's interpreter in it.
 
@@ -286,7 +295,7 @@ def _clean_env(venv: Path | None, work: Path) -> dict:
     if venv:
         keep.insert(0, str(venv / "bin"))
         env["VIRTUAL_ENV"] = str(venv)
-    env.update({"PATH": os.pathsep.join(keep), "CI": "true", "GITHUB_WORKSPACE": str(work)})
+    env.update({"PATH": os.pathsep.join(keep), **runner_defaults(work)})
     return env
 
 
