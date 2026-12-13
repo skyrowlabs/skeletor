@@ -15,6 +15,7 @@ from typing import NamedTuple
 
 import click
 
+from scripts.git.green_stamp import say_if_moved, snapshot
 from scripts.output import EXIT_NO_SUBJECT, EXIT_REFUSED
 from scripts.paths import TESTS_DIR, TMP_DIR
 
@@ -167,6 +168,9 @@ def test(ctx: click.Context) -> None:
     """Run a test suite by marker."""
     if ctx.invoked_subcommand is None:
         click.echo(ctx.get_help())
+        return
+    start = snapshot()
+    ctx.call_on_close(lambda: say_if_moved(start))
 
 
 def _make(marker: str, description: str):
