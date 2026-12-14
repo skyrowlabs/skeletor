@@ -1,0 +1,15 @@
+---
+commit_range: v0.100.0..v0.100.1
+generated: "2026-12-14T13:18:11Z"
+previous_release: v0.100.0
+release: v0.100.1
+status: released
+---
+
+# v0.100.1 — release window
+
+> **Window:** v0.100.1 — `v0.100.0..v0.100.1` (1 commits, at `bbee03a`)
+
+Reports frozen:
+
+- [repository-report.md](repository-report.md)
