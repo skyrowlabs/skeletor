@@ -38,7 +38,9 @@
       "their on-demand job keeping a live long-heartbeat Kuma monitor in status reconciliation (read 2026-11-30)": "This template's status.py carries no Kuma monitor reconciliation. Not a mechanism here.",
       "their drainer's run_drain split into refusal and fallback helpers (read 2026-11-30)": "A complexity refactor of behaviour already recorded above (the tree-permission refusal, read 2026-11-23); no new mechanism.",
       "their commits rule naming regen-bot.yml as a third chore emitter (read 2026-11-30)": "That product's own bot. The harvested half, docs: decided by who wrote the prose and not by path, is unchanged upstream.",
-      "train-reports --run failing a job that ran but is still owed (read 2026-12-07)": "Part of the early-release train reports declined on 2026-11-23; this template ships no train-reports command. The principle, that a clean exit with no report is not a pass, is already the exit contract in scripts/output.py."
+      "train-reports --run failing a job that ran but is still owed (read 2026-12-07)": "Part of the early-release train reports declined on 2026-11-23; this template ships no train-reports command. The principle, that a clean exit with no report is not a pass, is already the exit contract in scripts/output.py.",
+      "`report status` reading a job as RUNNING, not overdue, while its due run is in flight (read 2026-12-14)": "The template's status.py has no in-flight run record to read: a run writes its ledger row only when it finishes. The fix rides on that record, so it waits for one to be ported.",
+      "a per-directory README.md graded as mechanical by the remediation classifier (read 2026-12-14)": "The template ships no remediation classifier with a mechanical/code ceiling, so there is no tier to grade the file into."
     }
   }
 }
