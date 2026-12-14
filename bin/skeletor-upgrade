@@ -1061,6 +1061,12 @@ def record_pending_added(target: Path, pending: Dict[str, str]) -> None:
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
+def docs_hashes(target: Path) -> Dict[str, str]:
+    """`{path: hash}` for every file under the tree's `docs/`, which is where regen writes."""
+    docs = target / "docs"
+    return {f"docs/{rel}": sha256(path) for rel, path in files_under(docs).items()} if docs.is_dir() else {}
+
+
 def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -2303,6 +2309,32 @@ CONFIG_FILES = {
 }
 
 
+_PINNED = re.compile(r"^\s*([A-Za-z0-9][\w.-]*)\s*(?:\[[^\]]*\])?\s*==\s*([^\s;#]+)", re.MULTILINE)
+
+
+def moved_pins(written: Dict[str, Tuple[Optional[str], str]]) -> List[str]:
+    """Each pin this run moves in the tree's requirements or hooks, as `name old → new`.
+
+    The forecasts run the tools installed now, so a pin the release raises (or a new
+    requirement) is one they never saw, and the first `check pre-push` meets it
+    instead (breeze-brain, squirrel-life, mind-head).
+    """
+    moved: List[str] = []
+    for rel, read_pins in (
+        ("scripts/requirements.txt", lambda text: dict(_PINNED.findall(text))),
+        (".pre-commit-config.yaml", Normaliser._pins),
+    ):
+        if rel not in written:
+            continue
+        before, after = (read_pins(text or "") for text in written[rel])
+        for name in sorted(after):
+            if before.get(name) != after[name]:
+                moved.append(
+                    f"{name} {before[name]} → {after[name]}" if name in before else f"{name} {after[name]} (new)"
+                )
+    return list(dict.fromkeys(moved))
+
+
 def stale_pin_remedy(unsupported: List[str]) -> List[str]:
     """The way out when a declared tool was refused for its version, else nothing.
 
@@ -2660,7 +2692,8 @@ class Linter:
 
         def shown(exe: str) -> str:
             path = Path(exe)
-            return str(path.relative_to(self.target)) if path.is_relative_to(self.target) else exe
+            # Off PATH when the tree has no `.venv`: said, since it may be another tree's (breeze-brain).
+            return str(path.relative_to(self.target)) if path.is_relative_to(self.target) else f"{exe}, not this tree's"
 
         # The hook's own arguments are part of the answer: a forecast narrowed to
         # `--select=E9,...` and one reading `.flake8` bare say "nothing new" about
@@ -4911,10 +4944,17 @@ def main() -> int:
                 shutil.copymode(head_files[renamed_to], live_path)
                 (target / renamed_from).unlink()
                 repointed = repoint_symlinks(target, renamed_from, renamed_to)
+        regen_rewrote: List[str] = []
         if not args.dry_run and (added or updated or merged):
             regen = target / "scripts" / "docs" / "regen.py"
             if regen.exists():
+                docs_before = docs_hashes(target)
                 subprocess.run([sys.executable, str(regen)], cwd=str(target), capture_output=True)
+                docs_after = docs_hashes(target)
+                listed = set(added) | set(updated) | set(merged) | GENERATED
+                regen_rewrote = sorted(
+                    rel for rel in docs_after if docs_before.get(rel) != docs_after[rel] and rel not in listed
+                )
 
         # `advanced` is set by the write itself, a few lines down, and every
         # sentence in this run that claims the base moved reads it. It used to
@@ -5411,6 +5451,12 @@ def main() -> int:
             detail("The template is clean under its own lint settings; these are yours, and stricter here.")
             detail("Nothing was held back over them: suppress, refactor or loosen, as you would for your own code.")
         report_complexity(complexity, complex_new, complex_unanswered, linted, args.dry_run)
+        pins_moved = moved_pins(written)
+        if pins_moved:
+            moves = "would move" if args.dry_run else "moved"
+            say("📌", f"pins this run {moves}: {', '.join(pins_moved)}")
+            detail("The forecasts above ran the tools installed now, not these. Before `check pre-push`:")
+            detail("  .venv/bin/pip install -r scripts/requirements.txt")
         # Every third-party import the written Python gains or loses, whatever consumes
         # it: a requirements entry or a dependency check is the tree's own (mind.head).
         python_written = sum(1 for rel in written if rel.endswith(".py"))
@@ -6300,6 +6346,16 @@ def main() -> int:
                     ],
                 )
         else:
+            if regen_rewrote:
+                # Rewritten by the tree's own regen, not by this run's merge: named, so
+                # nothing it touched first shows up in `git status` (sky-boss).
+                say(
+                    "ℹ️ ",
+                    f"{len(regen_rewrote)} file(s) the tree's own scripts/docs/regen.py rewrote, outside the lists above:",
+                )
+                for rel in regen_rewrote:
+                    item(rel)
+                detail("A plan's body header wins over its frontmatter, so a date there can move back.")
             say("✅", "nothing was committed. Read the diff, then commit as one `chore(skeletor):` change")
             report_clone_config(target)
             if COMMENT_BUDGET in added:

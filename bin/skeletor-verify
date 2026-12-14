@@ -11765,7 +11765,12 @@ def comment_budget_arrival_gate(workdir: Path) -> List[Result]:
     run(["git", "clone", "--quiet", "--no-hardlinks", str(clean), str(gap)], cwd=workdir)
     checker = Path("scripts") / "check_comment_budget.py"
     git_in(gap, "rm", "--quiet", str(Path("template") / "core" / checker))
-    git_in(gap, "commit", "--quiet", "-m", "scratch: a release before the comment budget")
+    # The same gap also lowers a pin, so the upgrade has one to report moving.
+    pins = gap / "template" / "core" / "scripts" / "requirements.txt"
+    lowered, count = re.subn(r"(?m)^black==\S+", "black==24.1.0", pins.read_text(encoding="utf-8"))
+    assert count == 1, f"the plant did not land: no black pin in {pins}"
+    pins.write_text(lowered, encoding="utf-8")
+    git_in(gap, "commit", "--quiet", "-am", "scratch: a release before the comment budget")
     git_in(gap, "tag", "-a", "v98.0.0", "-m", "before")
     git_in(gap, "revert", "--no-edit", "HEAD")
     git_in(gap, "tag", "-a", "v99.0.0", "-m", "the comment budget arrives")
@@ -11802,6 +11807,9 @@ def comment_budget_arrival_gate(workdir: Path) -> List[Result]:
     code, output = run([sys.executable, str(gap / "bin" / "skeletor-new"), str(upgraded), *scaffold_args], cwd=workdir)
     git_in(gap, "checkout", "--quiet", "-")
     (upgraded / "scripts" / "comment_budget.json").unlink(missing_ok=True)
+    # A plan with no frontmatter: the upgrade's regen writes one, in a file no list names.
+    plan = upgraded / "docs" / "TODO" / "no-frontmatter.md"
+    plan.write_text("# No frontmatter\n\n> **Status**: 🔴 Planned\n> **Updated**: 2026-11-01\n", encoding="utf-8")
     git_in(upgraded, "add", "-A")
     git_in(upgraded, "commit", "--quiet", "-m", "adopter: code before the gate")
     before = (upgraded / checker).exists()
@@ -11817,6 +11825,17 @@ def comment_budget_arrival_gate(workdir: Path) -> List[Result]:
             code == 0 and arrived and bool(caps) and caps.get("module") == 6 and gate == 0,
             time.time() - began,
             f"before: {before}\n{(done.stdout + done.stderr)[-1500:]}\ncaps {caps}, gate exit {gate}\n{said[-800:]}",
+        )
+    )
+    told = done.stdout + done.stderr
+    results.append(
+        Result(
+            "upgrade: names each pin it moved, and each file its regen rewrote outside its lists",
+            re.search(r"pins this run moved: .*black 24\.1\.0 → ", told) is not None
+            and "docs/TODO/no-frontmatter.md" in told.split("regen.py rewrote", 1)[-1]
+            and "regen.py rewrote" in told,
+            time.time() - began,
+            told[-2500:],
         )
     )
     return results
