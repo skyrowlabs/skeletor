@@ -305,6 +305,8 @@ def pre_push(quick: bool) -> None:
     results = [
         ("lint", _lint()),
         ("output discipline", script("scripts/check_output_discipline.py")),
+        # Exit 3 is a fresh tree with nothing of its own to count, so it is declared.
+        ("comment budget", Declared(script("scripts/check_comment_budget.py"))),
         ("docs", _docs()),
         # No `--range`, which now means everything not yet on the upstream —
         # the set this push will send, and therefore the set CI will check.

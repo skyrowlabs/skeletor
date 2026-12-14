@@ -785,6 +785,7 @@ def gates(tree: Path, venv_python: Path, pyright_ok: bool, adopted: bool = False
     results += informational_step_gate(tree, venv_python.parent)
     results.append(check_seam_prose_is_held(tree, venv_python))
     results += check_adopter_regions_stay_empty(tree)
+    results.append(check_comment_budget_books_none_of_the_template(tree, venv_python))
     # Last, because it is the only gate here that WRITES into the tree — a
     # module and a test of its own, to move the one variable the refusal turns
     # on. It puts them back, and running it after everything else means a
@@ -793,6 +794,25 @@ def gates(tree: Path, venv_python: Path, pyright_ok: bool, adopted: bool = False
     if not adopted:
         results += check_the_baseline_is_refused_on_a_fresh_tree(tree, venv_python)
     return results
+
+
+def check_comment_budget_books_none_of_the_template(tree: Path, venv_python: Path) -> Result:
+    """The comment budget passes on arrival, and counts not one line of the template's prose.
+
+    The template holds docstrings over every limit, so a split that let one
+    template file through would show here as a count above 0.
+    """
+    started = time.time()
+    code, output = run([str(venv_python), "scripts/check_comment_budget.py", "--json"], cwd=tree)
+    try:
+        payload = json.loads(output[output.index("{") : output.rindex("}") + 1])
+    except ValueError:
+        payload = {}
+    counts = payload.get("counts") or {}
+    passed = code in (0, 3) and bool(counts) and not any(counts.values())
+    return Result(
+        "comment budget: green on arrival, none of skeletor's lines counted", passed, time.time() - started, output
+    )
 
 
 def informational_step_gate(tree: Path, venv_bin: Path) -> List[Result]:
@@ -11728,6 +11748,80 @@ def readme_head_gate(workdir: Path) -> Result:
     )
 
 
+#: An adopter's module docstring six lines past the module limit.
+_OVER_MODULE = '"""Mine.\n' + "A line of the adopter's own.\n" * 24 + '"""\n\nX = 1\n'
+
+
+def comment_budget_arrival_gate(workdir: Path) -> List[Result]:
+    """The comment budget arrives green in a tree that already has code over its limits.
+
+    Two ways in: a `--force` scaffold into that code, and an upgrade from a release
+    without the gate. Each must record the tree's counts as the first caps; with
+    none, every cap is 0 and the gate is red on code nobody changed.
+    """
+    started = time.time()
+    clean = clean_skeletor(workdir)
+    gap = workdir / "budget-skeletor"
+    run(["git", "clone", "--quiet", "--no-hardlinks", str(clean), str(gap)], cwd=workdir)
+    checker = Path("scripts") / "check_comment_budget.py"
+    git_in(gap, "rm", "--quiet", str(Path("template") / "core" / checker))
+    git_in(gap, "commit", "--quiet", "-m", "scratch: a release before the comment budget")
+    git_in(gap, "tag", "-a", "v98.0.0", "-m", "before")
+    git_in(gap, "revert", "--no-edit", "HEAD")
+    git_in(gap, "tag", "-a", "v99.0.0", "-m", "the comment budget arrives")
+
+    def tree_with_code(name: str) -> Path:
+        where = workdir / "budget-trees" / name
+        (where / "app").mkdir(parents=True)
+        (where / "app" / "__init__.py").write_text(_OVER_MODULE, encoding="utf-8")
+        return where
+
+    def caps_and_gate(where: Path) -> Tuple[Any, int, str]:
+        baseline = where / "scripts" / "comment_budget.json"
+        caps = json.loads(baseline.read_text(encoding="utf-8"))["max"] if baseline.exists() else None
+        code, output = run([sys.executable, str(checker)], cwd=where)
+        return caps, code, output
+
+    scaffold_args = ["--name", "Probe", "--cli", CLI_NAME, "--tagline", "t", "--tier", "core", "--force"]
+    results: List[Result] = []
+    forced = tree_with_code("forced")
+    code, output = run([sys.executable, str(clean / "bin" / "skeletor-new"), str(forced), *scaffold_args], cwd=workdir)
+    caps, gate, said = caps_and_gate(forced)
+    results.append(
+        Result(
+            "comment budget: a --force scaffold records the code already there, and arrives green",
+            code == 0 and bool(caps) and caps.get("module") == 6 and gate == 0,
+            time.time() - started,
+            f"{output[-800:]}\ncaps {caps}, gate exit {gate}\n{said[-800:]}",
+        )
+    )
+
+    began = time.time()
+    upgraded = tree_with_code("upgraded")
+    git_in(gap, "checkout", "--quiet", "v98.0.0")
+    code, output = run([sys.executable, str(gap / "bin" / "skeletor-new"), str(upgraded), *scaffold_args], cwd=workdir)
+    git_in(gap, "checkout", "--quiet", "-")
+    (upgraded / "scripts" / "comment_budget.json").unlink(missing_ok=True)
+    git_in(upgraded, "add", "-A")
+    git_in(upgraded, "commit", "--quiet", "-m", "adopter: code before the gate")
+    before = (upgraded / checker).exists()
+    done = subprocess.run(
+        [sys.executable, str(gap / "bin" / "skeletor-upgrade"), str(upgraded), "--ref", "v99.0.0"],
+        cwd=upgraded, capture_output=True, text=True, env=subprocess_env(None),
+    )  # fmt: skip
+    caps, gate, said = caps_and_gate(upgraded)
+    arrived = not before and (upgraded / checker).exists() and "comment budget arrived" in done.stderr + done.stdout
+    results.append(
+        Result(
+            "comment budget: an upgrade that brings the gate records the tree's counts, and arrives green",
+            code == 0 and arrived and bool(caps) and caps.get("module") == 6 and gate == 0,
+            time.time() - began,
+            f"before: {before}\n{(done.stdout + done.stderr)[-1500:]}\ncaps {caps}, gate exit {gate}\n{said[-800:]}",
+        )
+    )
+    return results
+
+
 def rename_and_reports_gate(workdir: Path) -> List[Result]:
     """A recorded rename relocates a template change, and the range's answered reports print.
 
@@ -16083,6 +16177,41 @@ def adopter_tree_gate(tier: str, workdir: Path, venv_python: Path, pyright_ok: b
         results.append(
             Result(f"adopter tree: {label}", code != 0 and needle in output, time.time() - began, output[-1500:])
         )
+    return results + comment_budget_plants(target, history, gates_py)
+
+
+#: Thirteen comment lines: one past the block limit `docs/rules/comments.md` sets.
+_OVER_BLOCK = "".join(f"# a line of the adopter's own, {n}\n" for n in range(13))
+
+
+def comment_budget_plants(target: Path, history: Path, gates_py: Path) -> List[Result]:
+    """The comment budget reaches the adopter's own file and its lines in a seam's space.
+
+    Through `check pre-push`, which is where a tree meets it, and named by path:
+    a count that moved without naming the file is not this gate seeing it.
+    """
+    docstring = '"""How many commits the corpus has, planted by skeletor-verify."""\n'
+    long_doc = '"""How many commits the corpus has.\n\n' + "Planted past the module limit.\n" * 20 + '"""\n'
+    plants = (
+        ("the adopter's over-long module docstring", history, docstring, long_doc, "scripts/corpus_history.py:1"),
+        (
+            "the adopter's comment block in a seam's space",
+            gates_py,
+            f"{ADOPTER_GATE}\n",
+            f"{_OVER_BLOCK}{ADOPTER_GATE}\n",
+            "scripts/gates.py:",
+        ),
+    )
+    results = []
+    for label, path, old, new, needle in plants:
+        began = time.time()
+        original = _plant_swap(path, old, new)
+        try:
+            code, output = run([f"./{CLI_NAME}", "check", "pre-push", "--quick"], cwd=target)
+        finally:
+            path.write_text(original, encoding="utf-8")
+        seen = code != 0 and "comment budget exceeded" in output and needle in output
+        results.append(Result(f"adopter tree: comment budget names {label}", seen, time.time() - began, output[-1500:]))
     return results
 
 
@@ -16562,6 +16691,7 @@ def main() -> int:
         step(lambda: pending_ref_gate(workdir))
         step(lambda: divergence_record_gate(workdir, venv_python))
         step(lambda: rename_and_reports_gate(workdir))
+        step(lambda: comment_budget_arrival_gate(workdir))
         step(lambda: readme_head_gate(workdir))
         step(lambda: upgrade_helpers_gate(workdir))
         step(lambda: seam_record_scope_gate(workdir))

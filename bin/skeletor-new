@@ -870,6 +870,24 @@ def post_copy_steps(tree: Path, values: Dict[str, str], rendered: Iterable[str])
         raise SystemExit(f"scripts/seams.py --write failed in {tree}:\n{recorded.stdout}{recorded.stderr}")
 
 
+def record_comment_budget(target: Path) -> None:
+    """The comment budget's first caps, from the code already in a populated target.
+
+    After the manifest, because the count is of the files it does not name, and
+    outside `post_copy_steps`, because the baseline describes the adopter's code:
+    the render alone has none, so it is never skeletor's and never in the manifest.
+    """
+    checker = target / "scripts" / "check_comment_budget.py"
+    if not checker.exists() or (target / "scripts" / "comment_budget.json").exists():
+        return
+    done = subprocess.run([sys.executable, str(checker), "--record"], cwd=str(target), capture_output=True, text=True)
+    said = [line for line in (done.stdout + done.stderr).splitlines() if line.strip() and "not counted" not in line]
+    if done.returncode not in (0, 3):
+        print(f"⚠️  comment budget: --record exited {done.returncode}; `check pre-push` will say why")
+    if said:
+        print(f"ℹ️  {said[-1].strip()}")
+
+
 def pristine_post_copy(target: Path, written: List[str], values: Dict[str, str]) -> Dict[str, str]:
     """Hashes of the post-copy steps run against the render ALONE, with nothing
     of the target's own in the tree.
@@ -1738,6 +1756,8 @@ def main() -> int:
     # — but there the tree *is* the render, so `produced_files` is exact.
     produced = set(pristine) if populated else produced_files(written, after_copy, final)
     write_manifest(target, args, overlays, {rel: pristine.get(rel, final[rel]) for rel in sorted(produced)})
+    if populated:
+        record_comment_budget(target)
     if args.org != ORG_UNSET:
         badge = target / VERSION_BADGE
         badge.parent.mkdir(parents=True, exist_ok=True)
