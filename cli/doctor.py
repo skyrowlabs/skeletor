@@ -6,9 +6,10 @@ open pull requests with no token to fall back on, the default branch not being
 the one work lands on, a required status check naming a job that never runs. A
 tree that is entirely green cannot see any of those, so this asks GitHub.
 
-Three more facts are about this checkout and its history: the interpreter the
-git hooks run, the releases that have no frozen edition, and a second module
-defining the exit contract's `summarize`. They live here rather than in a gate
+Four more facts are about this checkout and its history: the interpreter the
+git hooks run, the pytest plugins a venv sees from the system, the releases
+that have no frozen edition, and a second module defining the exit contract's
+`summarize`. They live here rather than in a gate
 because a gate would go red on history nobody can change by the next push.
 
 It reports and never changes anything. A fact it could not read is printed as
@@ -20,14 +21,16 @@ from __future__ import annotations
 
 import ast
 import base64
+import importlib.metadata
 import json
 import os
 import re
 import subprocess
+import sys
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import quote
 
 import click
@@ -733,6 +736,54 @@ def hook_interpreter_here() -> Fact:
     return hook_interpreter(PROJECT_ROOT / hooks[0], trees[0] if trees else None, trees[1:])
 
 
+class Dist(NamedTuple):
+    name: str
+    version: str
+    where: Path
+    pytest_plugin: bool
+
+
+def system_pytest_plugins(venv: Path, cfg: str | None, dists: list[Dist]) -> Fact:
+    """pytest plugins a venv loads from the base interpreter's site-packages (sky.boss).
+
+    A system upgrade that registers a `pytest11` entry point loads into every
+    run, and against the venv's older copy of the same package it killed every
+    pytest run at plugin load with nothing in the tree changed.
+    """
+    name = "no system pytest plugin shadows the venv"
+    if cfg is None:
+        return Fact(name, NOT_APPLICABLE, "this interpreter is not a venv")
+    from scripts.like_ci import system_site_packages
+
+    if not system_site_packages(cfg):
+        return Fact(name, NOT_APPLICABLE, "the venv does not see system site-packages")
+    inside = {d.name.lower(): d.version for d in dists if d.where.is_relative_to(venv)}
+    outside = sorted({d for d in dists if d.pytest_plugin and not d.where.is_relative_to(venv)})
+    if not outside:
+        return Fact(name, OK, "the venv sees system site-packages, and no pytest plugin there")
+    twice = [d for d in outside if inside.get(d.name.lower(), d.version) != d.version]
+    said = [f"{d.name} {d.version} here and {inside[d.name.lower()]} in the venv" for d in twice]
+    said += [f"{d.name} {d.version}" for d in outside if d not in twice]
+    head = f"{len(twice)} installed twice at different versions, first: " if twice else ""
+    return Fact(name, CAUTION, f"pytest loads these from outside the venv: {head}{'; '.join(said)}")
+
+
+def system_pytest_plugins_here() -> Fact:
+    venv = Path(sys.prefix)
+    cfg = venv / "pyvenv.cfg"
+    found = [
+        Dist(
+            d.metadata["Name"] or "",
+            d.version,
+            Path(str(d.locate_file(""))).resolve(),
+            any(e.group == "pytest11" for e in d.entry_points),
+        )
+        for d in importlib.metadata.distributions()
+    ]
+    text = cfg.read_text(encoding="utf-8") if sys.prefix != sys.base_prefix and cfg.is_file() else None
+    return system_pytest_plugins(venv.resolve(), text, found)
+
+
 def allowlist_advice() -> str:
     from scripts import allowlist
 
@@ -825,7 +876,7 @@ def second_aggregators_here() -> Fact:
 
 def local_facts() -> list[Fact]:
     """The facts about this checkout and its history, read from disk and git rather than GitHub."""
-    return [hook_interpreter_here(), release_editions_here(), second_aggregators_here()]
+    return [hook_interpreter_here(), system_pytest_plugins_here(), release_editions_here(), second_aggregators_here()]
 
 
 def gather() -> list[Fact]:
