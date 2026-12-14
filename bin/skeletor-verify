@@ -16025,6 +16025,14 @@ def adopter_tree_gate(tier: str, workdir: Path, venv_python: Path, pyright_ok: b
         if enrol is None:
             return [Result("adopter tree: jobs.py documents an AUTO_PUSH append", False, time.time() - started, "")]
         _plant_swap(jobs_py, closer, f"\n\n{enrol.group(1)}{closer}")
+    # One identity key, from the seam's own example, and this tree's value for it.
+    paths_py = target / "scripts" / "paths.py"
+    declare = re.search(r"^#:\s+(IDENTITY_KEYS \+= \(\"(\w+)\",\))$", paths_py.read_text(encoding="utf-8"), re.M)
+    if declare is None:
+        return [Result("adopter tree: paths.py documents an IDENTITY_KEYS append", False, time.time() - started, "")]
+    _plant_swap(paths_py, closer, f"\n\n{declare.group(1)}{closer}")
+    identity_key = declare.group(2)
+    (target / ".env").write_text(f"{identity_key}=adopter\n", encoding="utf-8")
     planted = plant_allowlists(target)
     if not planted:
         return [Result("adopter tree: no allowlist entry planted, so a filled allowlist went untested", False, 0.0, "")]
@@ -16038,6 +16046,7 @@ def adopter_tree_gate(tier: str, workdir: Path, venv_python: Path, pyright_ok: b
         gate.label = f"adopter tree: {gate.label}"
         results.append(gate)
     results.append(Result(f"adopter tree: allowlists filled, {len(planted)} planted", True, 0.0, "\n".join(planted)))
+    results.append(identity_refusal(target, identity_key))
 
     workflow = target / ".github" / "workflows" / "corpus.yml"
     command = target / package / "corpus.py"
@@ -16075,6 +16084,38 @@ def adopter_tree_gate(tier: str, workdir: Path, venv_python: Path, pyright_ok: b
             Result(f"adopter tree: {label}", code != 0 and needle in output, time.time() - began, output[-1500:])
         )
     return results
+
+
+def identity_refusal(target: Path, key: str) -> Result:
+    """An inherited identity key this tree disagrees with is refused; one it agrees with runs.
+
+    Three cases, each a real `./<cli>` run: the primary with another value
+    refused, the primary with its own value run, and a linked worktree whose
+    `.env` leaves the key unset refused even with the primary's value.
+    """
+    started = time.time()
+    linked = target.parent / "adopter-linked"
+    git_in(target, "worktree", "add", "--quiet", "--detach", str(linked))
+    (linked / ".venv").symlink_to((target / ".venv").resolve())
+    cases = (
+        ("primary, another tree's value", target, "elsewhere", True),
+        ("primary, its own value", target, "adopter", False),
+        ("linked worktree, unset in its .env", linked, "adopter", True),
+    )
+    problems, outputs = [], []
+    for label, where, value, refused in cases:
+        code, output = run([f"./{CLI_NAME}", "check", "--help"], cwd=where, env_extra={key: value})
+        outputs.append(f"── {label}: exit {code}\n{output[-600:]}")
+        named = f"env -u {key}" in output
+        if (code == 2 and named) != refused or (not refused and code != 0):
+            problems.append(f"{label}: exit {code}, {'named' if named else 'did not name'} the fix")
+    git_in(target, "worktree", "remove", "--force", str(linked))
+    return Result(
+        "adopter tree: an inherited identity key the tree disagrees with is refused",
+        not problems,
+        time.time() - started,
+        "\n".join(problems + outputs),
+    )
 
 
 def doubled_merge_gate(workdir: Path) -> Result:
