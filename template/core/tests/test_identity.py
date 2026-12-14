@@ -44,7 +44,8 @@ def test_the_env_file_is_read_as_a_dotenv_consumer_reads_it(tmp_path: Path):
 def test_a_linked_worktree_is_told_from_the_primary(tmp_path: Path):
     primary, linked = tmp_path / "primary", tmp_path / "linked"
     subprocess.run(["git", "init", "-q", str(primary)], check=True)
-    subprocess.run(["git", "-C", str(primary), "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+    who = ["-c", "user.name=t", "-c", "user.email=t@t.invalid"]
+    subprocess.run(["git", "-C", str(primary), *who, "commit", "-q", "--allow-empty", "-m", "x"], check=True)
     subprocess.run(["git", "-C", str(primary), "worktree", "add", "-q", str(linked)], check=True)
     assert (identity.is_linked(primary), identity.is_linked(linked), identity.is_linked(tmp_path)) == (
         False,
