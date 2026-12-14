@@ -1,0 +1,9 @@
+{
+  "_comment": "Caps for scripts/check_comment_budget.py: lines over each limit. They only go down.",
+  "max": {
+    "module": 180,
+    "def": 1926,
+    "test": 0,
+    "block": 628
+  }
+}
