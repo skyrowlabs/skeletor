@@ -2545,6 +2545,8 @@ class Linter:
         #: Why nothing was asked, when nothing was. Printed: a forecast that did
         #: not run and one that found nothing must not read the same.
         self.reason = ""
+        #: `{hook id: its args}` for every hook the tree declares, args or none.
+        self.hooks: Dict[str, List[str]] = {}
         config = target / ".pre-commit-config.yaml"
         if not config.exists():
             self.reason = "the tree declares no .pre-commit-config.yaml"
@@ -2552,6 +2554,8 @@ class Linter:
         text = config.read_text(encoding="utf-8")
         pins = Normaliser._pins(text)
         hook_args = self._args(text)
+        declared = re.findall(r"^\s*-?\s*id:\s*([\w.-]+)", text, re.MULTILINE)
+        self.hooks = {hook: hook_args.get(hook, []) for hook in dict.fromkeys(declared)}
         for hook in dict.fromkeys(re.findall(r"^\s*-?\s*id:\s*([\w.-]+)", text, re.MULTILINE)):
             if hook not in LINTERS:
                 continue
@@ -2699,6 +2703,186 @@ class Linter:
             if fresh:
                 introduced[rel] = fresh
         return introduced, unanswered
+
+
+#: `C901 'name' is too complex (13)` from flake8, ``C901 `name` is too complex (13 > 12)`` from ruff.
+_C901 = re.compile(r"C901 ['`](?P<name>.+?)['`] is too complex \((?P<n>\d+)")
+
+
+def _admits_c901(select: Optional[List[str]], ignore: List[str], default: bool) -> bool:
+    """Whether a rule selection lets C901 through; `select` None means the tool's own default."""
+
+    def covers(codes: List[str]) -> bool:
+        return any(code == "ALL" or "C901".startswith(code) for code in codes if code)
+
+    return (covers(select) if select is not None else default) and not covers(ignore)
+
+
+def _codes(value: Any) -> List[str]:
+    """A rule list from config: a TOML list, or a comma/space-separated INI value."""
+    if isinstance(value, list):
+        return [str(code).strip() for code in value]
+    return [code for code in re.split(r"[,\s]+", str(value or "")) if code]
+
+
+def _flag(args: List[str], name: str) -> Optional[str]:
+    """The value of `--name=V` or `--name V` in a hook's arguments, or None."""
+    for i, arg in enumerate(args):
+        if arg.startswith(f"{name}="):
+            return arg.split("=", 1)[1]
+        if arg == name and i + 1 < len(args):
+            return args[i + 1]
+    return None
+
+
+class Complexity:
+    """The tree's own complexity ceiling, asked of each function this run writes (mind.head).
+
+    The ceiling is read where the tree configures it: flake8's `max-complexity`
+    (`setup.cfg`, `tox.ini` or `.flake8`, or the hook's own `--max-complexity`),
+    or ruff's `lint.mccabe` (`pyproject.toml`, `ruff.toml`). A function over it
+    is counted by the tree's own tool. A finding **blocks** only when a pre-commit
+    hook admits C901 at that ceiling; one only `flake8 .` or a CI `|| true` step
+    reads is a note. Reports and never decides, as `Linter` does.
+    """
+
+    def __init__(self, target: Path, hook_args: Dict[str, List[str]]) -> None:
+        """`hook_args` is every declared pre-commit hook with its arguments (`Linter.hooks`)."""
+        self.target = target
+        #: `(gate, ceiling, blocks)` for each place a ceiling is configured.
+        self.gates: List[Tuple[str, int, bool]] = []
+        self.tool: Optional[Tuple[str, str]] = None
+        self._flake8(hook_args.get("flake8"))
+        ruff = next((hook for hook in ("ruff", "ruff-check") if hook in hook_args), "ruff")
+        self._ruff(hook_args.get(ruff), ruff)
+        blocking = [gate for gate in self.gates if gate[2]]
+        chosen = min(blocking or self.gates, key=lambda gate: gate[1], default=None)
+        self.ceiling = chosen[1] if chosen else None
+        self.blocks = bool(blocking)
+        self.source = chosen[0] if chosen else ""
+        if chosen:
+            name = "ruff" if "ruff" in chosen[0] else "flake8"
+            exe = Normaliser._executable(target, name)
+            self.tool = (name, exe) if exe else None
+
+    def _flake8(self, args: Optional[List[str]]) -> None:
+        import configparser
+
+        config, where = {}, ""
+        for name in ("setup.cfg", "tox.ini", ".flake8"):
+            parser = configparser.ConfigParser(interpolation=None)
+            try:
+                parser.read(self.target / name, encoding="utf-8")
+            except configparser.Error:
+                continue
+            if parser.has_section("flake8"):
+                config, where = dict(parser["flake8"]), name
+                break
+        value = config.get("max-complexity", config.get("max_complexity"))
+        hooked = _flag(args or [], "--max-complexity")
+        ceiling = hooked or value
+        if not ceiling or not str(ceiling).strip().lstrip("-").isdigit() or int(ceiling) < 0:
+            return
+        select = _flag(args or [], "--select")
+        codes = _codes(select) if select is not None else (_codes(config["select"]) if "select" in config else None)
+        codes = None if codes is None else codes + _codes(_flag(args or [], "--extend-select") or "")
+        ignore = _codes(_flag(args or [], "--ignore") or config.get("ignore", "")) + _codes(
+            _flag(args or [], "--extend-ignore") or config.get("extend-ignore", "")
+        )
+        blocks = args is not None and _admits_c901(codes, ignore, default=True)
+        gate = "pre-commit flake8 hook" if blocks else f"{where} (read by a bare `flake8 .`, no blocking hook)"
+        self.gates.append((gate, int(ceiling), blocks))
+
+    def _ruff(self, args: Optional[List[str]], hook: str) -> None:
+        try:
+            import tomllib
+        except ImportError:
+            return
+        lint: Dict[str, Any] = {}
+        for name, path in (("pyproject.toml", ("tool", "ruff")), ("ruff.toml", ()), (".ruff.toml", ())):
+            try:
+                data: Any = tomllib.loads((self.target / name).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            for key in path:
+                data = data.get(key, {}) if isinstance(data, dict) else {}
+            if data:
+                lint = {**data, **data.get("lint", {})}
+                break
+        if not lint:
+            return
+        mccabe = lint.get("mccabe", {})
+        ceiling = int(mccabe.get("max-complexity", 10)) if isinstance(mccabe, dict) else 10
+        select = _flag(args or [], "--select")
+        codes = _codes(select) if select is not None else (_codes(lint["select"]) if "select" in lint else None)
+        codes = None if codes is None else codes + _codes(lint.get("extend-select", []))
+        admitted = _admits_c901(codes, _codes(lint.get("ignore", [])), default=False)
+        if not admitted and "mccabe" not in lint:
+            return
+        blocks = args is not None and admitted
+        gate = f"pre-commit {hook} hook" if blocks else "ruff's lint.mccabe (no blocking hook selects C90)"
+        self.gates.append((gate, ceiling, blocks))
+
+    def over(self, text: str, rel: str) -> Optional[Dict[str, int]]:
+        """`{function: complexity}` over the ceiling in `text`, or None when the tool could not answer."""
+        if self.tool is None or self.ceiling is None:
+            return None
+        name, exe = self.tool
+        if name == "ruff":
+            argv = [exe, "check", "--isolated", "--select", "C901", "--no-fix", "--output-format", "concise"]
+            argv += ["--config", f"lint.mccabe.max-complexity = {self.ceiling}", "--stdin-filename", rel, "-"]
+        else:
+            argv = [exe, "--isolated", "--select=C901", f"--max-complexity={self.ceiling}"]
+            argv += ["--stdin-display-name", rel, "-"]
+        try:
+            done = subprocess.run(argv, input=text, cwd=self.target, capture_output=True, text=True, timeout=120)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if done.returncode not in (0, 1):
+            return None
+        return {m.group("name"): int(m.group("n")) for m in _C901.finditer(done.stdout)}
+
+    def incoming(self, written: Dict[str, Tuple[Optional[str], str]]) -> Tuple[List[str], List[str]]:
+        """`(findings, unanswered)`: functions this run writes over the ceiling, or further over it."""
+        found: List[str] = []
+        unanswered: List[str] = []
+        for rel, (before, after) in sorted(written.items()):
+            if not rel.endswith(".py"):
+                continue
+            later = self.over(after, rel)
+            if later is None:
+                unanswered.append(rel)
+                continue
+            earlier = (self.over(before, rel) or {}) if later and before is not None else {}
+            for function, n in sorted(later.items()):
+                if n > earlier.get(function, 0):
+                    was = f", was {earlier[function]}" if function in earlier else ""
+                    found.append(f"{rel}: `{function}` is {n} > {self.ceiling}{was}")
+        return found, unanswered
+
+
+def report_complexity(complexity: Complexity, over: List[str], unanswered: List[str], linted: int, dry: bool) -> None:
+    """One line on every run that writes Python into a tree with a ceiling; a section when anything is over."""
+    if not linted or complexity.ceiling is None:
+        return
+    writes = "would write" if dry else "wrote"
+    where = f"{complexity.ceiling}, from {complexity.source}"
+    if complexity.tool is None:
+        say("🔎", f"complexity: your ceiling is {where}, and no flake8 or ruff here could count it")
+        return
+    if over:
+        mark = "⚠️ " if complexity.blocks else "ℹ️ "
+        say(mark, f"{len(over)} function(s) this run {writes} are over your complexity ceiling of {where}")
+        for finding in over:
+            item(finding)
+        if complexity.blocks:
+            detail("That hook blocks a commit on C901, so these fail it as written. Suppress, refactor or loosen.")
+        else:
+            detail("A note: no blocking gate admits C901 at this ceiling, so nothing fails on these.")
+    else:
+        say("🔎", f"complexity: nothing over your ceiling of {where} in the {linted} Python file(s) this run {writes}")
+    if unanswered:
+        detail(f"Not counted, because {complexity.tool[0]} could not answer: {', '.join(unanswered)}.")
 
 
 def first_party_names(target: Path, head_files: Dict[str, Path]) -> Set[str]:
@@ -4616,6 +4800,8 @@ def main() -> int:
         # Asked of the text, not the disk, so a dry run forecasts exactly what a
         # real one would introduce. See `Linter`.
         lint_new, lint_unanswered = linter.new(written) if linter.steps else ({}, [])
+        complexity = Complexity(target, linter.hooks)
+        complex_new, complex_unanswered = complexity.incoming(written) if complexity.tool else ([], [])
         if normaliser:
             for rel, found in linter.reformatted(written, normaliser).items():
                 lint_new.setdefault(rel, []).extend(found)
@@ -5019,6 +5205,15 @@ def main() -> int:
                         "lint_consulted": linter.consulted(),
                         "lint_files": linted if linter.asked() else 0,
                         "lint_reason": linter.reason,
+                        # Functions over the tree's own complexity ceiling that this run
+                        # writes, and whether a blocking gate admits C901 at that ceiling.
+                        "complexity": {
+                            "ceiling": complexity.ceiling,
+                            "source": complexity.source,
+                            "blocks": complexity.blocks,
+                            "over": complex_new,
+                            "unanswered": complex_unanswered,
+                        },
                         # Changed by the template and already present — neither written
                         # nor pending, and a reason the base advances.
                         "carried": carried,
@@ -5139,6 +5334,7 @@ def main() -> int:
             detail("formatters with the settings file they read.")
             detail("The template is clean under its own lint settings; these are yours, and stricter here.")
             detail("Nothing was held back over them: suppress, refactor or loosen, as you would for your own code.")
+        report_complexity(complexity, complex_new, complex_unanswered, linted, args.dry_run)
         # Every third-party import the written Python gains or loses, whatever consumes
         # it: a requirements entry or a dependency check is the tree's own (mind.head).
         python_written = sum(1 for rel in written if rel.endswith(".py"))

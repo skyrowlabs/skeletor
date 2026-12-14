@@ -5891,6 +5891,9 @@ def lint_forecast_gate(tier: str, workdir: Path, venv_python: Path) -> List[Resu
             )
         )
         return results
+    flake8_file = tree / ".flake8"
+    found_ceiling = re.search(r"^max-complexity\s*=\s*(\d+)", flake8_file.read_text(encoding="utf-8"), re.MULTILINE)
+    flake8_ceiling = int(found_ceiling.group(1)) if found_ceiling else None
     cases = [
         (
             "hook args that widen past .flake8 are forecast, naming the file",
@@ -5915,6 +5918,28 @@ def lint_forecast_gate(tier: str, workdir: Path, venv_python: Path) -> List[Resu
             rendered + "\n# yours\n",
             widened,
             lambda new, payload: asked(payload) and subject not in new,
+        ),
+        (
+            # Complexity (mind.head): the ceiling is the gate's that blocks, and the finding says it blocks.
+            "a hook admitting C901 grades a function over its ceiling as blocking",
+            "x = 1\n",
+            widened,
+            lambda new, payload: (
+                lambda c: c.get("blocks") is True
+                and c.get("ceiling") == 1
+                and any(f.startswith(f"{subject}: ") for f in c.get("over", []))
+            )(payload.get("complexity") or {}),
+        ),
+        (
+            "the shipped tree's ceiling is .flake8's, a note, with nothing of the template's over it",
+            "x = 1\n",
+            shipped,
+            lambda new, payload: (
+                lambda c: c.get("blocks") is False
+                and c.get("ceiling") == flake8_ceiling
+                and c.get("over") == []
+                and ".flake8" in c.get("source", "")
+            )(payload.get("complexity") or {}),
         ),
         (
             "no hook config is a stated reason, not a clean forecast",
@@ -5981,6 +6006,34 @@ def lint_forecast_gate(tier: str, workdir: Path, venv_python: Path) -> List[Resu
                 ),
             )
         )
+
+    # A ceiling only `.flake8` holds is a note even when something is over it: the
+    # shipped hook selects no C901, so nothing blocks on it.
+    started = time.time()
+    shipped_flake8 = flake8_file.read_text(encoding="utf-8")
+    flake8_file.write_text(
+        re.sub(r"^max-complexity\s*=\s*\d+", "max-complexity = 1", shipped_flake8, flags=re.M), "utf-8"
+    )
+    try:
+        payload, output = forecast("x = 1\n", shipped)
+    finally:
+        flake8_file.write_text(shipped_flake8, encoding="utf-8")
+    graded = payload.get("complexity") or {}
+    # The render's own functions are over a ceiling of 1, and none was in "x = 1".
+    ok = (
+        flake8_ceiling is not None
+        and graded.get("ceiling") == 1
+        and graded.get("blocks") is False
+        and any(f.startswith(f"{subject}: ") for f in graded.get("over", []))
+    )
+    results.append(
+        Result(
+            "lint forecast: a ceiling no blocking gate admits is a note, even over it",
+            ok,
+            time.time() - started,
+            "" if ok else f"{graded}\n{output[-1500:]}",
+        )
+    )
 
     # **Imports, forecast beside lint** (mind.head): the render of a shell module
     # imports click, and the disk it replaces imports a name nothing ships plus os.
