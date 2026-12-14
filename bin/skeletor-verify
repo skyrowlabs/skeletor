@@ -16246,11 +16246,44 @@ def adopter_tree_gate(tier: str, workdir: Path, venv_python: Path, pyright_ok: b
         results.append(
             Result(f"adopter tree: {label}", code != 0 and needle in output, time.time() - began, output[-1500:])
         )
-    return results + comment_budget_plants(target, history, gates_py)
+    return results + comment_budget_plants(target, history, gates_py) + exemption_hold_plant(target)
 
 
 #: Thirteen comment lines: one past the block limit `docs/rules/comments.md` sets.
 _OVER_BLOCK = "".join(f"# a line of the adopter's own, {n}\n" for n in range(13))
+
+
+def exemption_hold_plant(target: Path) -> List[Result]:
+    """An adopter's declared config exemption with no hold is red, by name; holding it is green.
+
+    Declared by the documented append in `scripts/paths.py`'s seam, the way an
+    adopter would, so the seam's own test reads the declaration too.
+    """
+    began = time.time()
+    paths_py, pyproject, holds = (
+        target / rel for rel in ("scripts/paths.py", "pyproject.toml", "scripts/holds_allowlist.yaml")
+    )
+    closing = "# ── Skeletor's again below this line"
+    declared = '\nEXEMPTION_SECTIONS += (("pyproject.toml", "tool.mypy.overrides", "module"),)\n\n' + closing
+    originals = {path: path.read_text(encoding="utf-8") for path in (paths_py, pyproject, holds)}
+    test = [str(target / ".venv" / "bin" / "python"), "-m", "pytest", "-q", "-p", "no:cacheprovider"]
+    test.append("tests/test_exemption_holds.py")
+    try:
+        _plant_swap(paths_py, closing, declared)
+        pyproject.write_text(
+            originals[pyproject] + '\n[[tool.mypy.overrides]]\nmodule = ["legacy.io"]\n', encoding="utf-8"
+        )
+        red_code, red = run(test, cwd=target)
+        _plant_swap(
+            holds, closing, 'pyproject.toml:tool.mypy.overrides:legacy.io: "predates strict typing"\n\n' + closing
+        )
+        green_code, green = run(test, cwd=target)
+    finally:
+        for path, text in originals.items():
+            path.write_text(text, encoding="utf-8")
+    seen = red_code != 0 and "tool.mypy.overrides:legacy.io: an exemption with no hold" in red and green_code == 0
+    label = "adopter tree: an unheld config exemption is red by name, and green once held"
+    return [Result(label, seen, time.time() - began, f"{red[-1500:]}\n---\n{green[-800:]}")]
 
 
 def comment_budget_plants(target: Path, history: Path, gates_py: Path) -> List[Result]:
