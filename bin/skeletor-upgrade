@@ -3151,6 +3151,26 @@ def record_comment_budget(target: Path) -> None:
         say("⚠️ ", f"comment budget: --record exited {done.returncode}: {said[-1]}")
 
 
+def reclassify_comment_budget(target: Path) -> None:
+    """Re-record the caps when this run changed the checker's counting rules (dream-doll's TS headers).
+
+    The tree's own script decides: it is a no-op when the caps already carry its
+    rules, and refuses while the tree is over them under the old ones.
+    """
+    if not (target / COMMENT_CAPS).exists():
+        return
+    venv = target / ".venv" / "bin" / "python"
+    python = str(venv) if venv.exists() else sys.executable
+    done = subprocess.run([python, COMMENT_BUDGET, "--reclassify"], cwd=target, capture_output=True, text=True)
+    said = [line.strip() for line in (done.stdout + done.stderr).splitlines() if line.strip()]
+    said = [line for line in said if not line.startswith("not counted")] or [f"exited {done.returncode}"]
+    if done.returncode in (0, 3) and not any("reclassified" in line for line in said):
+        return
+    say("ℹ️ " if done.returncode == 0 else "⚠️ ", f"comment budget --reclassify: {said[0].lstrip('✅❌ ').strip()}")
+    for line in said[1:]:
+        detail(f"  {line}")
+
+
 def report_clone_config(target: Path) -> None:
     """Run the tree's own clone-local check after a write, and say the fix when it is red.
 
@@ -6360,6 +6380,8 @@ def main() -> int:
             report_clone_config(target)
             if COMMENT_BUDGET in added:
                 record_comment_budget(target)
+            elif COMMENT_BUDGET in updated or COMMENT_BUDGET in merged:
+                reclassify_comment_budget(target)
         # A `--ported` run that advanced has recorded its conflicts as resolved, which
         # is the success it exists for; exiting 1 there reported the port as a
         # failure to every caller that reads a status. mind.head saw it: a run that

@@ -11774,6 +11774,15 @@ def comment_budget_arrival_gate(workdir: Path) -> List[Result]:
     git_in(gap, "tag", "-a", "v98.0.0", "-m", "before")
     git_in(gap, "revert", "--no-edit", "HEAD")
     git_in(gap, "tag", "-a", "v99.0.0", "-m", "the comment budget arrives")
+    # Then a release whose checker records rules 1, and one that records today's.
+    source = gap / "template" / "core" / checker
+    older, count = re.subn(r"(?m)^CLASSIFICATION = \d+$", "CLASSIFICATION = 1", source.read_text(encoding="utf-8"))
+    assert count == 1, f"the plant did not land: no CLASSIFICATION in {source}"
+    source.write_text(older, encoding="utf-8")
+    git_in(gap, "commit", "--quiet", "-am", "scratch: the counting rules before this release's")
+    git_in(gap, "tag", "-a", "v99.1.0", "-m", "rules 1")
+    git_in(gap, "revert", "--no-edit", "HEAD")
+    git_in(gap, "tag", "-a", "v99.2.0", "-m", "today's rules")
 
     def tree_with_code(name: str) -> Path:
         where = workdir / "budget-trees" / name
@@ -11825,6 +11834,33 @@ def comment_budget_arrival_gate(workdir: Path) -> List[Result]:
             code == 0 and arrived and bool(caps) and caps.get("module") == 6 and gate == 0,
             time.time() - began,
             f"before: {before}\n{(done.stdout + done.stderr)[-1500:]}\ncaps {caps}, gate exit {gate}\n{said[-800:]}",
+        )
+    )
+    began = time.time()
+    header = workdir / "budget-trees" / "reclassified"
+    header.mkdir(parents=True)
+    (header / "web.ts").write_text("".join(f"// note {n}\n" for n in range(22)) + "\nconst a = 1;\n", encoding="utf-8")
+    git_in(gap, "checkout", "--quiet", "v99.1.0")
+    code, output = run([sys.executable, str(gap / "bin" / "skeletor-new"), str(header), *scaffold_args], cwd=workdir)
+    git_in(gap, "checkout", "--quiet", "-")
+    before_caps, _, _ = caps_and_gate(header)
+    git_in(header, "add", "-A")
+    git_in(header, "commit", "--quiet", "-m", "adopter: a header counted as a block")
+    moved = subprocess.run(
+        [sys.executable, str(gap / "bin" / "skeletor-upgrade"), str(header), "--ref", "v99.2.0"],
+        cwd=header, capture_output=True, text=True, env=subprocess_env(None),
+    )  # fmt: skip
+    caps, gate, said = caps_and_gate(header)
+    results.append(
+        Result(
+            "comment budget: an upgrade that changes the counting rules re-records the caps under them",
+            code == 0
+            and before_caps == {"module": 0, "def": 0, "test": 0, "block": 10}
+            and caps == {"module": 2, "def": 0, "test": 0, "block": 0}
+            and gate == 0
+            and "reclassified" in moved.stdout + moved.stderr,
+            time.time() - began,
+            f"before {before_caps}, after {caps}, gate {gate}\n{(moved.stdout + moved.stderr)[-1500:]}\n{said[-600:]}",
         )
     )
     told = done.stdout + done.stderr
