@@ -1320,6 +1320,20 @@ HOLD_CASES = (
         False,
         "a lockfile major not known to be dev: debug 3.x",
     ),
+    # jam.sense's: GitHub sends no `patch` for a very large diff, which read as "no major".
+    ("manifest without a patch", {}, {"requirements.txt": None}, False, "a diff too large to read"),
+    ("lockfile alone without a patch", {}, {"package-lock.json": None}, False, "a diff too large to read"),
+    (
+        "lockfile without a patch, beside its manifest",
+        {},
+        {
+            "package.json": '   "dependencies": {\n-    "react": "^18.0.0",\n+    "react": "^18.3.0",',
+            "package-lock.json": None,
+        },
+        True,
+        "an update, patch or minor",
+    ),
+    ("unread file without a patch", {}, {"README.md": None}, True, "an update, patch or minor"),
     (
         "major action",
         {},
