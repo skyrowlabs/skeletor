@@ -14,6 +14,7 @@ pytestmark = [pytest.mark.unit]
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from scripts import holds  # noqa: E402
 from scripts.check_coverage_budget import runners  # noqa: E402
 from scripts.paths import GITHUB_DIR  # noqa: E402
 from tests.shell import module  # noqa: E402
@@ -429,3 +430,11 @@ def test_a_venv_that_sees_no_system_packages_asks_nothing(tmp_path):
     assert off.state == doctor.NOT_APPLICABLE
     assert doctor.system_pytest_plugins(tmp_path, None, dists).state == doctor.NOT_APPLICABLE
     assert doctor.system_pytest_plugins(tmp_path, "include-system-site-packages = true\n", []).state == doctor.OK
+
+
+def test_each_hold_condition_is_a_fact_that_never_fails() -> None:
+    answers = [holds.LIFT, holds.HELD, holds.UNASKED, holds.PERSON]
+    facts = doctor.release_conditions([holds.Verdict(f"a:{s}", "c", s, "why", "box") for s in answers])
+    assert [f.state for f in facts] == [doctor.CAUTION, doctor.OK, doctor.UNKNOWN, doctor.CAUTION]
+    assert all(" on box: " in f.detail for f in facts) and doctor.PROBLEM not in {f.state for f in facts}
+    assert [f.state for f in doctor.release_conditions([])] == [doctor.NOT_APPLICABLE]
