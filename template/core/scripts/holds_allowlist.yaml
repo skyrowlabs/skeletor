@@ -15,6 +15,9 @@
 #   - `owner/repo#N`, an issue in skeletor: held until this tree's `skeletor_ref`
 #     contains the commit that closed it, since closed is not shipped;
 #   - `ruling`: waits on a person, and is never run.
+# A hold that keeps a pull request open may name it, `path:label:pr: "#43"`, so
+# `{{CLI}} inbox` lists that pull request as held, with this reason, rather than as
+# waiting on a person.
 # A hold with no condition is permanent until somebody deletes it. An exemption a
 # gate's own allowlist records needs no condition: that gate already asks whether
 # it is still needed. The same key works in `template_divergence_allowlist.yaml`.
