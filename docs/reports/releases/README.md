@@ -10,6 +10,11 @@ in an `## Errata` block on the *current* in-flight edition, naming the release i
 corrects. Rewriting a frozen edition destroys the audit trail the anchoring exists
 to create.
 
+## v0.98.0
+
+- [the window](v0.98.0/WINDOW.md)
+- [repository-report.md](v0.98.0/repository-report.md)
+
 ## v0.97.0
 
 - [the window](v0.97.0/WINDOW.md)
