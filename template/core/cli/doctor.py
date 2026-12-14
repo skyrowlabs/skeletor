@@ -11,6 +11,8 @@ git hooks run, the pytest plugins a venv sees from the system, the releases
 that have no frozen edition, and a second module defining the exit contract's
 `summarize`. They live here rather than in a gate
 because a gate would go red on history nobody can change by the next push.
+Each hold with a `:releases_when` condition is asked here too (`scripts/holds.py`),
+since a condition may read the network and a lifted hold is news, not a failure.
 
 It reports and never changes anything. A fact it could not read is printed as
 unknown, and the summary says all is well only when every fact was answered:
@@ -36,7 +38,7 @@ from urllib.parse import quote
 import click
 import yaml
 
-from scripts import repo_settings
+from scripts import holds, repo_settings
 from scripts.lanes import job_registry
 from scripts.paths import GITHUB_DIR, RELEASES_DIR, SCRIPTS_DIR, is_foreign
 from scripts.yaml_text import uncommented
@@ -874,9 +876,23 @@ def second_aggregators_here() -> Fact:
     return second_aggregators(sources)
 
 
+def release_conditions(verdicts: list[holds.Verdict]) -> list[Fact]:
+    """One fact per hold with a release condition; none of the four answers is wrong."""
+    if not verdicts:
+        return [Fact("holds with a release condition", NOT_APPLICABLE, "no `:releases_when` entry in any allowlist")]
+    state = {holds.LIFT: CAUTION, holds.HELD: OK, holds.UNASKED: UNKNOWN, holds.PERSON: CAUTION}
+    return [Fact(f"hold {v.key}", state[v.state], f"{v.state} on {v.host}: {v.detail}") for v in verdicts]
+
+
 def local_facts() -> list[Fact]:
     """The facts about this checkout and its history, read from disk and git rather than GitHub."""
-    return [hook_interpreter_here(), system_pytest_plugins_here(), release_editions_here(), second_aggregators_here()]
+    return [
+        hook_interpreter_here(),
+        system_pytest_plugins_here(),
+        release_editions_here(),
+        second_aggregators_here(),
+        *release_conditions(holds.standing()),
+    ]
 
 
 def gather() -> list[Fact]:

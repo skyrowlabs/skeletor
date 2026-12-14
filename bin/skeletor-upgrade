@@ -1293,10 +1293,14 @@ def divergence_holds(
     if ALLOWLIST_READER not in head_files:
         return {}, {}, None, f"the head render ships no {ALLOWLIST_READER}"
     try:
-        entries = head_module(head_files, ALLOWLIST_READER, "_head_allowlist").read(record)
+        reader = head_module(head_files, ALLOWLIST_READER, "_head_allowlist")
+        entries = reader.read(record)
         anchoring = head_module(head_files, HOLD_ANCHORS, "_head_hold_anchors")
     except (OSError, ValueError) as error:
         return {}, {}, None, str(error)
+    if hasattr(reader, "conditions"):
+        # A `:releases_when` says when a hold lifts; it is not a hold of its own.
+        entries = reader.conditions(entries)[0]
     found: Dict[str, str] = {}
     if anchoring is not None:
         entries, found = anchoring.split(entries)
