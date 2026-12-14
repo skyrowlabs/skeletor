@@ -85,6 +85,13 @@ Read config through the validated config object, never `os.getenv()` at the
 point of use. Validation happens once at startup, so a misconfigured process
 refuses to boot rather than failing on the first request that needs the value.
 
+A variable exported in your shell outranks `.env` in every dotenv consumer, so a
+key that names which tree or stack a command acts on can point a worktree at
+another tree's services. List such keys in `IDENTITY_KEYS` in `scripts/paths.py`
+and the CLI refuses, naming the `env -u` fix, when an inherited one disagrees
+with this tree: its `.env` sets another value, or this is a linked worktree whose
+`.env` leaves it unset. `scripts/identity.py` holds the rule; the list ships empty.
+
 ## The Gates
 
 Every gate CI blocks on is runnable locally with the same invocation, **except
