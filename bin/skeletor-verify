@@ -11878,14 +11878,18 @@ def comment_budget_arrival_gate(workdir: Path) -> List[Result]:
         )
     )
     told = done.stdout + done.stderr
+    written_report = upgraded / "tmp" / "upgrade" / "REPORT.md"
+    recorded = written_report.read_text(encoding="utf-8") if written_report.is_file() else ""
+    pins_recorded = re.search(r"### PINS MOVED\n\n- black 24\.1\.0 → .*\n- before `check pre-push`", recorded)
     results.append(
         Result(
-            "upgrade: names each pin it moved, and each file its regen rewrote outside its lists",
+            "upgrade: names each pin it moved, in the run and REPORT.md, and each file its regen rewrote",
             re.search(r"pins this run moved: .*black 24\.1\.0 → ", told) is not None
+            and pins_recorded is not None
             and "docs/TODO/no-frontmatter.md" in told.split("regen.py rewrote", 1)[-1]
             and "regen.py rewrote" in told,
             time.time() - began,
-            told[-2500:],
+            f"{told[-2500:]}\n--- REPORT.md ---\n{recorded[-1200:]}",
         )
     )
     return results

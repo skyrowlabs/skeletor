@@ -199,6 +199,10 @@ CLAIMS_SECTION = "ARG-CLAIMS"
 
 #: Held files this run reached, with their reasons, omitted the same way.
 HELD_SECTION = "HELD"
+#: The pins this run moved, and the reinstall they need: printed in the run, and
+#: kept here for a reader of the report rather than the scrollback (project-x).
+PINS_SECTION = "PINS MOVED"
+REINSTALL = ".venv/bin/pip install -r scripts/requirements.txt"
 
 #: `key: integer` lines written only by a run that measured them: absent is unmeasured.
 REPORT_MEASURED = ("tests-removed", "tests-added")
@@ -245,6 +249,7 @@ def write_report(
     measured: Optional[Dict[str, int]] = None,
     claims: Optional[List[str]] = None,
     held: Optional[List[str]] = None,
+    pins: Optional[List[str]] = None,
 ) -> Path:
     """`tmp/upgrade/REPORT.md`: what this tool can count filled, the rest prompted or carried forward.
 
@@ -288,7 +293,8 @@ def write_report(
         body = filled[heading] if prompt is None else previous.get(heading) or [f"<!-- {prompt} -->"]
         lines += ["", f"### {heading}", "", *body]
     # Only when there is something to say, so a report's sections stay the round's contract.
-    for section, fresh in ((CLAIMS_SECTION, claims), (HELD_SECTION, held)):
+    reinstall = [*pins, f"before `check pre-push`: `{REINSTALL}`"] if pins else None
+    for section, fresh in ((CLAIMS_SECTION, claims), (HELD_SECTION, held), (PINS_SECTION, reinstall)):
         found = fresh or previous.get(section)
         if found:
             lines += ["", f"### {section}", "", *[hit if hit.startswith("- ") else f"- {hit}" for hit in found]]
@@ -5256,6 +5262,7 @@ def main() -> int:
                 test_id_counts(test_ids),
                 arg_claims,
                 held_reached,
+                moved_pins(written),
             )
             kept = " (what you filled in is kept)" if previous else ""
             say("📝", f"{report.relative_to(target)}: the counted sections are filled; the rest are yours{kept}")
@@ -5476,7 +5483,7 @@ def main() -> int:
             moves = "would move" if args.dry_run else "moved"
             say("📌", f"pins this run {moves}: {', '.join(pins_moved)}")
             detail("The forecasts above ran the tools installed now, not these. Before `check pre-push`:")
-            detail("  .venv/bin/pip install -r scripts/requirements.txt")
+            detail(f"  {REINSTALL}")
         # Every third-party import the written Python gains or loses, whatever consumes
         # it: a requirements entry or a dependency check is the tree's own (mind.head).
         python_written = sum(1 for rel in written if rel.endswith(".py"))
