@@ -930,15 +930,56 @@ def hand_edited_args(target: Path, manifest: Dict[str, Any]) -> List[Tuple[str, 
     ]
 
 
-def record_renamed(target: Path, renamed: Dict[str, str]) -> None:
-    """Write `renamed` into the manifest: skeletor paths this tree moved, old to new."""
+def renders_under(old: str, files: Any) -> bool:
+    """Whether `files` (paths) holds `old` itself or anything beneath it."""
+    return any(rel == old or rel.startswith(old + "/") for rel in files)
+
+
+def record_renamed(target: Path, renamed: Dict[str, str], head_files: Dict[str, Path]) -> None:
+    """Write `renamed` into the manifest: skeletor paths this tree moved, old to new.
+
+    A path the head render has files under goes in `renamed`; one it only mentions
+    in text goes in `renamed_unrendered`, so no reader of `renamed` meets a path
+    with nothing under it (proto.pilot's `docs/research`).
+    """
     path = target / MANIFEST_NAME
     data = json.loads(path.read_text(encoding="utf-8"))
-    if renamed:
-        data["renamed"] = dict(sorted(renamed.items()))
-    else:
-        data.pop("renamed", None)
+    for key, part in (
+        ("renamed", {old: new for old, new in renamed.items() if renders_under(old, head_files)}),
+        ("renamed_unrendered", {old: new for old, new in renamed.items() if not renders_under(old, head_files)}),
+    ):
+        if part:
+            data[key] = dict(sorted(part.items()))
+        else:
+            data.pop(key, None)
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def names_path(line: str, old: str) -> bool:
+    """Whether `line` names the path `old`, the one test the recorder, the refusal and the report share.
+
+    The whole path counts between path boundaries (`docs/research/`, not
+    `docs/research-notes`), and so does its last segment as a quoted literal joined
+    to its parent: `DOCS_DIR / "research"` or `"docs", "research"` (proto.pilot).
+    """
+    if re.search(rf"(?<![\w.-]){re.escape(old)}(?![\w-]|\.\w)", line):
+        return True
+    *parents, leaf = old.split("/")
+    if not parents:
+        return False
+    leaf_q = rf"(?P<q>[\"']){re.escape(leaf)}(?P=q)"
+    joined = rf"/\s*{leaf_q}"
+    listed = rf"(?P<p>[\"']){re.escape(parents[-1])}(?P=p)\s*,\s*{leaf_q}"
+    return bool(re.search(joined, line) or re.search(listed, line))
+
+
+def mentioned_by(old: str, files: Dict[str, Path]) -> Optional[str]:
+    """The first `path:line` in `files` that names `old`, or None."""
+    for rel in sorted(files):
+        for number, line in enumerate((read(files[rel]) or "").splitlines(), start=1):
+            if names_path(line, old):
+                return f"{rel}:{number}"
+    return None
 
 
 def relocated_path(rel: str, renamed: Dict[str, str]) -> Optional[str]:
@@ -967,7 +1008,7 @@ def rename_mentions(renamed: Dict[str, str], base_files: Dict[str, Path], head_f
             if line in kept:
                 continue
             for old, new in sorted(renamed.items()):
-                if old in line:
+                if names_path(line, old):
                     hits.append(f"`{rel}:{number}` names {old}, which this tree moved to {new}: {line.strip()[:100]}")
     return hits
 
@@ -3872,10 +3913,12 @@ def main() -> int:
         action="append",
         default=[],
         metavar="OLD=NEW",
-        help="a path skeletor wrote that this tree moved, file or directory, recorded under "
+        help="a path of skeletor's that this tree moved, file or directory, recorded under "
         "`renamed` in the manifest. Repeatable. A template change to a file under OLD is then "
         "written beside NEW as tmp/upgrade/<new path>.patch instead of reading as a decline, and "
-        "lines the release adds that name OLD are reported. Nothing is merged into NEW.",
+        "lines the release adds that name OLD are reported. Nothing is merged into NEW. A path the "
+        "template only names (a constant, a doc) is accepted too, under `renamed_unrendered`; one "
+        "it neither renders nor names is refused.",
     )
     parser.add_argument(
         "--ported-path",
@@ -3957,14 +4000,16 @@ def main() -> int:
     #: bijection with the base render, and ownership is a decision, not a render.
     owned = set(manifest.get("owned") or []) | {Path(own).as_posix().removeprefix("./") for own in args.own}
     #: Paths of skeletor's this tree moved, old to new: a decision, beside `files` like `owned`.
-    renamed: Dict[str, str] = dict(manifest.get("renamed") or {})
+    renamed: Dict[str, str] = {**(manifest.get("renamed_unrendered") or {}), **(manifest.get("renamed") or {})}
+    unrecorded_renames: List[str] = []
     for pair in args.rename:
         old, sep, new = pair.partition("=")
         old, new = (Path(side).as_posix().removeprefix("./").rstrip("/") for side in (old, new))
         if not sep or not old or not new:
             die(f"--rename {pair}: want OLD=NEW")
-        if not any(rel == old or rel.startswith(old + "/") for rel in (manifest.get("files") or {})):
-            die(f"--rename {pair}: the manifest records nothing at {old}, so skeletor never wrote it")
+        if not renders_under(old, manifest.get("files") or {}):
+            # Asked of the head render once it exists: a path it only mentions is accepted too.
+            unrecorded_renames.append(old)
         if not (target / new).exists():
             die(f"--rename {pair}: {new} is not in this tree")
         renamed[old] = new
@@ -4069,6 +4114,12 @@ def main() -> int:
         if args.ref:
             stamp_the_typed_tag(head_tree / MANIFEST_NAME, head_src, args.ref)
         head_files = files_under(head_tree)
+        for old in unrecorded_renames:
+            if not renders_under(old, head_files) and mentioned_by(old, head_files) is None:
+                die(
+                    f"--rename {old}: skeletor never wrote it, and the head render neither renders nor "
+                    "names it, so no release could reach it here"
+                )
         # The version this run is comparing the tree against, read out of the
         # render rather than asked of git a second time — it is the value that
         # would be recorded if this run applied anything, so there is one source
@@ -5002,7 +5053,7 @@ def main() -> int:
                     detail("again — that is what the flag asserts, and it cannot be undone by")
                     detail("re-running.")
                 shutil.copy2(head_tree / MANIFEST_NAME, target / MANIFEST_NAME)
-                record_renamed(target, renamed)
+                record_renamed(target, renamed, head_files)
                 refresh_version_badge(target, head_tree, head_ref)
                 advanced = True
                 # **Announced where it happens, whatever else the run did.** v0.33.0
@@ -5615,7 +5666,7 @@ def main() -> int:
         owned_final = sorted((owned | (set(collided) if args.ported else set())) & set(head_files))
         if not args.dry_run:
             record_owned(target, owned_final)
-            record_renamed(target, renamed)
+            record_renamed(target, renamed, head_files)
         if renamed:
             say("↪️ ", f"{len(renamed)} path(s) you moved — recorded, never merged into")
             for old, new in sorted(renamed.items()):
@@ -6159,7 +6210,7 @@ def main() -> int:
                     shutil.copy2(head_tree / MANIFEST_NAME, target / MANIFEST_NAME)
                     refresh_version_badge(target, head_tree, head_ref)
                     record_owned(target, sorted(owned & set(head_files)))
-                    record_renamed(target, renamed)
+                    record_renamed(target, renamed, head_files)
                     say("📌", f"{MANIFEST_NAME}: {ref} → {head_ref}")
                     detail("The two renders are identical, so only the recorded ref moved. Your")
                     detail("files were not touched, and the next upgrade now renders its base from")

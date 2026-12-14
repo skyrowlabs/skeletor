@@ -11762,7 +11762,11 @@ def rename_and_reports_gate(workdir: Path) -> List[Result]:
     mention = gap / "template" / "core" / "docs" / "DEVELOPMENT.md"
     assert mention.is_file(), f"the plant did not land: no {mention}"
     added = f"The rules live in `{old}/commits.md`."
-    mention.write_text(mention.read_text(encoding="utf-8") + f"\n{added}\n", encoding="utf-8")
+    # A path the template names and never renders, spelled as a joined segment (proto.pilot).
+    unrendered, ideas = "docs/research", "docs/ideas"
+    joined = f'`IDEAS = DOCS_DIR / "{unrendered.rsplit("/", 1)[1]}"`'
+    mention.write_text(mention.read_text(encoding="utf-8") + f"\n{added}\n\n{joined}\n", encoding="utf-8")
+    (tree / ideas).mkdir(parents=True, exist_ok=True)
     git_in(gap, "commit", "--quiet", "-am", "scratch: move a rule file\n\nReported-as: [probe-report] (probe)")
     git_in(
         gap,
@@ -11784,6 +11788,26 @@ def rename_and_reports_gate(workdir: Path) -> List[Result]:
             return ran.returncode, {}, ran.stderr + ran.stdout
 
     results: List[Result] = []
+    started = time.time()
+    upgrade = load_tool(gap / "bin" / "skeletor-upgrade", "skeletor_upgrade_for_rename")
+    rendered = sorted(json.loads((tree / ".skeletor.json").read_text(encoding="utf-8"))["files"])
+    sources = {str(path.relative_to(gap)): path for path in (gap / "template").rglob("*") if path.is_file()}
+    named = upgrade.mentioned_by(unrendered, sources)
+    refused, _, refusal = up(tree, "--rename", f"docs/nowhere-at-all={ideas}", "--dry-run")
+    took, unrendered_dry, unrendered_text = up(tree, "--rename", f"{unrendered}={ideas}", "--dry-run")
+    problems = []
+    if upgrade.renders_under(unrendered, rendered) or named is None:
+        problems.append(f"the fixture is gone: {unrendered} is rendered, or no rendered line names it ({named})")
+    if refused == 0 or "neither renders nor names it" not in refusal:
+        problems.append(f"a path nothing names was not refused (exit {refused})")
+    if took != 0 or unrendered_dry.get("renames", {}).get(unrendered) != ideas:
+        problems.append(f"{unrendered}, named at {named}, was not accepted (exit {took})")
+    if not any(joined.strip("`") in hit for hit in unrendered_dry.get("rename_mentions", [])):
+        problems.append(f"the added `/ \"research\"` line was not reported: {unrendered_dry.get('rename_mentions')}")
+    results.append(Result("rename: a path the template only names is accepted, and one nothing names is refused",
+                          not problems, time.time() - started,
+                          "\n".join(problems) + f"\n{refusal[-600:]}\n{unrendered_text[-1200:]}"))  # fmt: skip
+
     started = time.time()
     _, dry, text = up(tree, "--rename", f"{old}={new}", "--dry-run")
     _, bare, _ = up(control, "--dry-run")
@@ -11815,15 +11839,16 @@ def rename_and_reports_gate(workdir: Path) -> List[Result]:
                           time.time() - started, "\n".join(problems) + f"\n{text[-1500:]}"))  # fmt: skip
 
     started = time.time()
-    code, real, real_text = up(tree, "--rename", f"{old}={new}")
+    code, real, real_text = up(tree, "--rename", f"{old}={new}", "--rename", f"{unrendered}={ideas}")
     _, again, _ = up(tree, "--dry-run")
     problems = []
     sidecar = tree / "tmp" / "upgrade" / f"{new}/testing.md.patch"
     if not sidecar.is_file() or "A template line." not in sidecar.read_text(encoding="utf-8"):
         problems.append(f"no sidecar at {sidecar.relative_to(tree)} carrying the template's change")
-    if json.loads((tree / ".skeletor.json").read_text(encoding="utf-8")).get("renamed") != {old: new}:
-        problems.append("the manifest does not record the rename")
-    if again.get("renames") != {old: new}:
+    recorded = json.loads((tree / ".skeletor.json").read_text(encoding="utf-8"))
+    if recorded.get("renamed") != {old: new} or recorded.get("renamed_unrendered") != {unrendered: ideas}:
+        problems.append(f"the manifest records {recorded.get('renamed')} and {recorded.get('renamed_unrendered')}")
+    if again.get("renames") != {old: new, unrendered: ideas}:
         problems.append(f"a later run without the flag read the record as {again.get('renames')}")
     if (tree / moved).exists():
         problems.append(f"{moved} was written back")
