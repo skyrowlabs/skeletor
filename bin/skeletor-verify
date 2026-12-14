@@ -15858,6 +15858,8 @@ def _plant_swap(path: Path, old: str, new: str) -> str:
 
 
 #: An allowlist's commented example entry, `# <key>: "<reason>"`.
+#: The closing rule of a YAML append seam; skeletor renders nothing between it and the opening one.
+_CLOSING_RULE = "# ── Skeletor's again below this line"
 _DOCUMENTED_EXAMPLE = re.compile(r"""^#[ \t]+([\w.-]+(?::[\w.-]+)*):[ \t]+(["'])(.+)\2[ \t]*$""", re.M)
 
 
@@ -15875,7 +15877,13 @@ def plant_allowlists(target: Path) -> List[str]:
         text = path.read_text(encoding="utf-8")
         for found in _DOCUMENTED_EXAMPLE.finditer(text):
             if found.group(1).split(":")[0] in names:
-                text = text.replace(found.group(0), found.group(0)[1:].lstrip(), 1)
+                entry = found.group(0)[1:].lstrip()
+                if _CLOSING_RULE in text:
+                    # A file with an append seam takes its entries between the rules, as an adopter writes them.
+                    text = text.replace(found.group(0) + "\n", "", 1)
+                    text = text.replace(_CLOSING_RULE, f"{entry}\n{_CLOSING_RULE}", 1)
+                else:
+                    text = text.replace(found.group(0), entry, 1)
                 planted.append(f"{path.name}: {found.group(1)}")
         path.write_text(text, encoding="utf-8")
     schedule = target / "scripts" / "reporting_schedule_allowlist.yaml"
