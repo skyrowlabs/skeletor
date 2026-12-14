@@ -323,3 +323,8 @@ and present in your `.venv`, so the rehearsal fails and your own suite passes.
 What it cannot stand in for (another action, a secret, a condition beyond
 `github.event_name`) stops the job, and the job is reported as not rehearsed,
 never as passing. `scripts/rehearse_scheduled.py` has the rules.
+
+A job that writes a coverage report under `tmp/` (the coverage nightly does)
+leaves a copy in `tmp/rehearsed/<workflow>/<job>/`, and the run prints its path
+with the job's own ratchet call. That is a nightly-faithful number to compare
+against. Recording it as the baseline is a separate act: add `--update` yourself.
