@@ -3177,6 +3177,48 @@ def reclassify_comment_budget(target: Path) -> None:
         detail(f"  {line}")
 
 
+def forecast_comment_budget(target: Path, head_checker: Path, arrives: bool) -> None:
+    """What the applying run would do to the comment budget's caps, said by a dry run.
+
+    Only the tree's current checker can be run here, so the forecast gives the counts
+    and refusal under the recorded rules; the counts under the new ones are measured by
+    the applying run, which prints them (dream-doll, mind-head).
+    """
+    if arrives:
+        say("ℹ️ ", f"comment budget: would record its first caps in {COMMENT_CAPS} from the tree's own code")
+        return
+    caps_file = target / COMMENT_CAPS
+    rules = re.search(r"(?m)^CLASSIFICATION = (\d+)$", head_checker.read_text(encoding="utf-8", errors="replace"))
+    if not caps_file.exists() or not rules:
+        return
+    try:
+        recorded = json.loads(caps_file.read_text(encoding="utf-8")).get("classification", 1)
+    except (OSError, ValueError, AttributeError):
+        say("⚠️ ", f"comment budget: {COMMENT_CAPS} cannot be read, so the applying run's --reclassify is unforecast")
+        return
+    if not isinstance(recorded, int) or recorded >= int(rules.group(1)):
+        return
+    venv = target / ".venv" / "bin" / "python"
+    python = str(venv) if venv.exists() else sys.executable
+    done = subprocess.run([python, COMMENT_BUDGET, "--json"], cwd=target, capture_output=True, text=True)
+    try:
+        payload = json.loads(done.stdout)
+        now, caps, over = payload.get("counts") or {}, payload.get("max") or {}, payload.get("over") or []
+    except (ValueError, AttributeError):
+        now, caps, over = {}, {}, []
+    tally = ", ".join(f"{kind} {now[kind]}/{caps[kind]}" for kind in now if kind in caps)
+    if done.returncode == 1 and over:
+        say("⚠️ ", f"comment budget: would refuse --reclassify, rules {recorded} → {rules.group(1)}")
+        detail(f"The tree is over its caps under rules {recorded} ({', '.join(over)}): {tally}")
+        detail("The caps stay as they are until the tree is within them; then run --reclassify.")
+    elif done.returncode == 0:
+        say("ℹ️ ", f"comment budget: would reclassify {COMMENT_CAPS}, rules {recorded} → {rules.group(1)}")
+        detail(f"before: {tally or 'unread'}; the counts under the new rules are the applying run's to print.")
+    else:
+        say("ℹ️ ", f"comment budget: would run --reclassify, rules {recorded} → {rules.group(1)}")
+        detail(f"The tree's own checker exited {done.returncode}, so the outcome is not forecast.")
+
+
 def report_clone_config(target: Path) -> None:
     """Run the tree's own clone-local check after a write, and say the fix when it is red.
 
@@ -6363,6 +6405,8 @@ def main() -> int:
         detail()
         if args.dry_run:
             say("⏸️ ", "dry run — nothing was written, tmp/upgrade/ included")
+            if COMMENT_BUDGET in added or COMMENT_BUDGET in updated or COMMENT_BUDGET in merged:
+                forecast_comment_budget(target, head_files[COMMENT_BUDGET], COMMENT_BUDGET in added)
             if stale:
                 report_stale(
                     stale,

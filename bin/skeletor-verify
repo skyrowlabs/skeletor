@@ -11836,11 +11836,23 @@ def comment_budget_arrival_gate(workdir: Path) -> List[Result]:
     git_in(upgraded, "add", "-A")
     git_in(upgraded, "commit", "--quiet", "-m", "adopter: code before the gate")
     before = (upgraded / checker).exists()
+    foretold = subprocess.run(
+        [sys.executable, str(gap / "bin" / "skeletor-upgrade"), str(upgraded), "--ref", "v99.0.0", "--dry-run"],
+        cwd=upgraded, capture_output=True, text=True, env=subprocess_env(None),
+    )  # fmt: skip
     done = subprocess.run(
         [sys.executable, str(gap / "bin" / "skeletor-upgrade"), str(upgraded), "--ref", "v99.0.0"],
         cwd=upgraded, capture_output=True, text=True, env=subprocess_env(None),
     )  # fmt: skip
     caps, gate, said = caps_and_gate(upgraded)
+    results.append(
+        Result(
+            "comment budget: a dry run says the gate's first caps would be recorded",
+            "would record its first caps" in foretold.stdout + foretold.stderr,
+            0.0,
+            (foretold.stdout + foretold.stderr)[-1500:],
+        )
+    )
     arrived = not before and (upgraded / checker).exists() and "comment budget arrived" in done.stderr + done.stdout
     results.append(
         Result(
@@ -11860,6 +11872,35 @@ def comment_budget_arrival_gate(workdir: Path) -> List[Result]:
     before_caps, _, _ = caps_and_gate(header)
     git_in(header, "add", "-A")
     git_in(header, "commit", "--quiet", "-m", "adopter: a header counted as a block")
+
+    def dry_run() -> str:
+        done = subprocess.run(
+            [sys.executable, str(gap / "bin" / "skeletor-upgrade"), str(header), "--ref", "v99.2.0", "--dry-run"],
+            cwd=header, capture_output=True, text=True, env=subprocess_env(None),
+        )  # fmt: skip
+        return done.stdout + done.stderr
+
+    foretold = dry_run()
+    caps_file = header / "scripts" / "comment_budget.json"
+    untouched = caps_file.read_text(encoding="utf-8")
+    # Over its rules-1 caps: three more header lines make the block 13 against a cap of 10.
+    source_ts = header / "web.ts"
+    source_ts.write_text("// more\n// more\n// more\n" + source_ts.read_text(encoding="utf-8"), encoding="utf-8")
+    refused = dry_run()
+    git_in(header, "checkout", "--quiet", "--", "web.ts")
+    results.append(
+        Result(
+            "comment budget: a dry run forecasts the reclassify, and the refusal when the tree is over",
+            "would reclassify" in foretold
+            and "rules 1 → 2" in foretold
+            and "block 10/10" in foretold
+            and "would refuse --reclassify" in refused
+            and "block 13/10" in refused
+            and caps_file.read_text(encoding="utf-8") == untouched,
+            0.0,
+            f"{foretold[-1200:]}\n--- over its caps ---\n{refused[-1200:]}",
+        )
+    )
     moved = subprocess.run(
         [sys.executable, str(gap / "bin" / "skeletor-upgrade"), str(header), "--ref", "v99.2.0"],
         cwd=header, capture_output=True, text=True, env=subprocess_env(None),
