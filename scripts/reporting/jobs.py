@@ -393,6 +393,16 @@ JOBS += [
 ]
 
 
+# The lane drainers run weekly, not nightly; the workspace staggers the day across repos.
+from dataclasses import replace as _replace  # noqa: E402
+
+_WEEKLY_DRAIN = {"agent-task": ("Wed 04:15", "15 4 * * 3"), "agent-fix": ("Wed 05:15", "15 5 * * 3")}
+JOBS = [
+    _replace(j, cadence=_WEEKLY_DRAIN[j.key][0], cron=_WEEKLY_DRAIN[j.key][1]) if j.key in _WEEKLY_DRAIN else j
+    for j in JOBS
+]
+
+
 # ── Skeletor's again below this line ─────────────────────────────────────────
 #
 # The space is bounded on both sides for the reason `scripts/paths.py` measures:
