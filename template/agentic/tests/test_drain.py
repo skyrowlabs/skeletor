@@ -21,8 +21,9 @@ DRAIN = drain.Drain(job_key="agent-task", lane_key="task")
 class World:
     """`gh`, `git` and the agent, answered from fields; every call is recorded."""
 
-    def __init__(self, issues=None, heads=(), gh_ok=True, agent_commits=True):
+    def __init__(self, issues=None, heads=(), gh_ok=True, agent_commits=True, reply="done", agent_code=0):
         self.issues, self.heads, self.gh_ok, self.agent_commits = issues or [], list(heads), gh_ok, agent_commits
+        self.reply, self.agent_code = reply, agent_code
         self.head, self.calls, self.agent_ran = "aaa", [], False
         self.recorded: list = []
 
@@ -39,7 +40,8 @@ class World:
             self.agent_ran = True
             if self.agent_commits:
                 self.head = "bbb"
-            out = '{"total_cost_usd": 1.5, "num_turns": 7, "usage": {"input_tokens": 4}}'
+            result = {"result": self.reply, "total_cost_usd": 1.5, "num_turns": 7, "usage": {"input_tokens": 4}}
+            out, code = json.dumps(result), self.agent_code
         return subprocess.CompletedProcess(argv, code, out, "")
 
 
@@ -96,8 +98,18 @@ def test_a_commit_becomes_a_draft_pr_on_the_lanes_branch(world):
     assert (made.recorded[0].cost_usd, made.recorded[0].num_turns, made.recorded[0].tokens) == (1.5, 7, 4)
 
 
-def test_no_commit_is_a_failure_and_opens_nothing(world):
-    made = world(issues=[issue(1)], agent_commits=False)
-    assert drain.run(DRAIN, base_branch="main") == 1
+def test_a_clean_exit_with_no_commit_is_declined_with_the_agents_reply(world):
+    made = world(issues=[issue(1)], agent_commits=False, reply="Already fixed in 9e92440; stopping.")
+    assert drain.run(DRAIN, base_branch="main") == 0
     assert not any(c[:3] == ["gh", "pr", "create"] for c in made.calls)
     assert ["git", "branch", "-D", drain.branch_for(DRAIN, 1)] in made.calls
+    comment = next(c for c in made.calls if c[:3] == ["gh", "issue", "comment"])
+    assert "Already fixed in 9e92440" in comment[comment.index("--body") + 1]
+    assert made.recorded[0].outcome == "declined" and "Already fixed in 9e92440" in made.recorded[0].reason
+
+
+def test_a_non_zero_exit_is_a_failure_not_a_decline(world):
+    made = world(issues=[issue(1)], agent_commits=False, agent_code=1)
+    assert drain.run(DRAIN, base_branch="main") == 1
+    assert not any(c[:3] == ["gh", "pr", "create"] for c in made.calls)
+    assert made.recorded[0].outcome == "failed"

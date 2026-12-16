@@ -19,6 +19,8 @@ empty, and that is found by a `gh issue list`, never by an agent:
    would take and records nothing.
 4. The agent works on `agent/<lane>/<issue>` and commits there. This module
    pushes that branch and opens the draft PR, so the agent never needs to push.
+   A clean exit with no commit is `declined`, carrying the agent's reply; a
+   non-zero exit is `failed`.
 """
 
 from __future__ import annotations
@@ -197,21 +199,25 @@ def _work(drain: Drain, issue: Issue, finish, spent: dict, base_branch: str) -> 
     )
     spent.update(agent_runner.usage(ran.stdout))
     head_after = _git("rev-parse", "HEAD").stdout.strip()
-    _gh(
-        "issue",
-        "comment",
-        str(issue.number),
-        "--body",
+    # A clean exit with no commit is the agent stopping as its prompt allows
+    # ("already fixed", "cannot reproduce"), so its reply is the verdict and is kept.
+    stopped = ran.returncode == 0 and head_after == head_before
+    reply = (agent_runner.said(ran.stdout).strip() or "(the agent said nothing)") if stopped else ""
+    comment = (
         f"{ATTEMPT_MARKER}\nAttempt {issue.attempts + 1} of {MAX_ATTEMPTS} by `{job.key}`; "
-        f"agent exit {ran.returncode}, {'committed' if head_after != head_before else 'no commit'}.",
+        f"agent exit {ran.returncode}, {'committed' if head_after != head_before else 'no commit'}."
     )
+    if stopped:
+        comment += "\n\nThe agent stopped without committing, and said:\n\n> " + reply[:3000].replace("\n", "\n> ")
+    _gh("issue", "comment", str(issue.number), "--body", comment)
     if not agent_runner.tree_is_clean():
         return finish("failed", f"the agent left uncommitted changes on {work_branch}; left for a person", ran=True)
     if ran.returncode != 0 or head_after == head_before:
         _git("switch", base_branch)
         _git("branch", "-D", work_branch)
-        why = "made no commit" if ran.returncode == 0 else (ran.stderr.strip()[-300:] or "exited non-zero")
-        return finish("failed", f"#{issue.number}: the agent {why}", ran=ran.returncode == 0)
+        if stopped:
+            return finish("declined", f"#{issue.number}: the agent stopped without a commit: {reply[:300]}", ran=True)
+        return finish("failed", f"#{issue.number}: the agent {ran.stderr.strip()[-300:] or 'exited non-zero'}")
 
     pushed = _git("push", "-u", "origin", work_branch)
     opened = (
