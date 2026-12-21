@@ -781,6 +781,7 @@ def gates(tree: Path, venv_python: Path, pyright_ok: bool, adopted: bool = False
     results.append(check_scaffold_is_its_own_repo(tree))
     results += lint_gates(tree, venv_python)
     results += pyright_gate(tree, venv_python, pyright_ok)
+    results.append(check_no_pull_request_target(tree))
     results += actionlint_gate(tree, venv_python.parent)
     results += informational_step_gate(tree, venv_python.parent)
     results.append(check_seam_prose_is_held(tree, venv_python))
@@ -2635,6 +2636,18 @@ def actionlint_ignores(tree: Path) -> List[str]:
         return []
     text = config.read_text(encoding="utf-8")
     return [single or double for single, double in re.findall(r"^\s+- '([^']*)'$|^\s+- \"([^\"]*)\"$", text, re.M)]
+
+
+def check_no_pull_request_target(tree: Path) -> Result:
+    """No shipped workflow uses `pull_request_target`, which cannot start in a public repository.
+
+    GitHub blocks it there unless an Actions policy allows it, and a policy is a
+    setting no scaffold can carry (#21). actionlint accepts the trigger, so it is asked here.
+    """
+    started = time.time()
+    trigger = re.compile(r"^\s*(?:on:.*\b|-\s*)?pull_request_target\b", re.M)
+    found = [name for name in workflow_files(tree) if trigger.search((tree / name).read_text(encoding="utf-8"))]
+    return Result("no pull_request_target", not found, time.time() - started, ", ".join(found))
 
 
 def actionlint_gate(tree: Path, venv_bin: Path) -> List[Result]:
