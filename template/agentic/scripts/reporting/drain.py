@@ -20,7 +20,8 @@ empty, and that is found by a `gh issue list`, never by an agent:
 4. The agent works on `agent/<lane>/<issue>` and commits there. This module
    pushes that branch and opens the draft PR, so the agent never needs to push.
    A clean exit with no commit is `declined`, carrying the agent's reply; a
-   non-zero exit is `failed`.
+   non-zero exit is `failed`. A usage cap is `failed` too, but spends no attempt:
+   the cap is the account's, and nobody looked at the issue.
 """
 
 from __future__ import annotations
@@ -209,7 +210,9 @@ def _work(drain: Drain, issue: Issue, finish, spent: dict, base_branch: str) -> 
     )
     if stopped:
         comment += "\n\nThe agent stopped without committing, and said:\n\n> " + reply[:3000].replace("\n", "\n> ")
-    _gh("issue", "comment", str(issue.number), "--body", comment)
+    capped = agent_runner.hit_usage_cap(ran.returncode, ran.stdout, ran.stderr)
+    if not capped:
+        _gh("issue", "comment", str(issue.number), "--body", comment)
     if not agent_runner.tree_is_clean():
         return finish("failed", f"the agent left uncommitted changes on {work_branch}; left for a person", ran=True)
     if ran.returncode != 0 or head_after == head_before:
@@ -217,6 +220,8 @@ def _work(drain: Drain, issue: Issue, finish, spent: dict, base_branch: str) -> 
         _git("branch", "-D", work_branch)
         if stopped:
             return finish("declined", f"#{issue.number}: the agent stopped without a commit: {reply[:300]}", ran=True)
+        if capped:
+            return finish("failed", f"#{issue.number}: stopped by the usage cap; no attempt spent", ran=True)
         return finish("failed", f"#{issue.number}: the agent {ran.stderr.strip()[-300:] or 'exited non-zero'}")
 
     pushed = _git("push", "-u", "origin", work_branch)

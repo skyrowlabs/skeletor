@@ -113,3 +113,33 @@ def test_a_non_zero_exit_is_a_failure_not_a_decline(world):
     assert drain.run(DRAIN, base_branch="main") == 1
     assert not any(c[:3] == ["gh", "pr", "create"] for c in made.calls)
     assert made.recorded[0].outcome == "failed"
+
+
+def test_a_usage_cap_fails_the_run_but_spends_no_attempt(world):
+    cap = "You've hit your 5-hour limit \u00b7 resets 7am (America/Chicago)"
+    made = world(issues=[issue(1)], agent_commits=False, agent_code=1, reply=cap)
+    assert drain.run(DRAIN, base_branch="main") == 1
+    assert not any(c[:3] == ["gh", "issue", "comment"] for c in made.calls)
+    assert ["git", "branch", "-D", drain.branch_for(DRAIN, 1)] in made.calls
+    assert made.recorded[0].outcome == "failed" and "usage cap" in made.recorded[0].reason
+
+
+def test_an_ordinary_failure_still_spends_an_attempt(world):
+    made = world(issues=[issue(1)], agent_commits=False, agent_code=1, reply="the suite is red")
+    drain.run(DRAIN, base_branch="main")
+    comment = next(c for c in made.calls if c[:3] == ["gh", "issue", "comment"])
+    assert drain.ATTEMPT_MARKER in comment[comment.index("--body") + 1]
+
+
+@pytest.mark.parametrize(
+    ("code", "stdout", "stderr", "capped"),
+    [
+        (1, "You\u2019ve hit your weekly limit \u00b7 resets Nov 3, 9am", "", True),
+        (1, "", "You've hit your Opus weekly limit \u00b7 resets Mon", True),
+        (1, "You've hit your monthly spend limit \u00b7 /usage-credits to raise it", "", True),
+        (0, "You've hit your 5-hour limit \u00b7 resets 7am", "", False),
+        (1, "The log says You've hit your 5-hour limit \u00b7 resets 7am", "", False),
+    ],
+)
+def test_only_the_cli_s_own_notice_on_a_failed_run_is_a_cap(code, stdout, stderr, capped):
+    assert agent_runner.hit_usage_cap(code, stdout, stderr) is capped
