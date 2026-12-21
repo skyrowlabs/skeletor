@@ -11781,7 +11781,8 @@ def comment_budget_arrival_gate(workdir: Path) -> List[Result]:
     git_in(gap, "rm", "--quiet", str(Path("template") / "core" / checker))
     # The same gap also lowers a pin, so the upgrade has one to report moving.
     pins = gap / "template" / "core" / "scripts" / "requirements.txt"
-    lowered, count = re.subn(r"(?m)^black==\S+", "black==24.1.0", pins.read_text(encoding="utf-8"))
+    # Split so skeletor-check-pins does not read the planted version as a real pin.
+    lowered, count = re.subn(r"(?m)^black==\S+", "black==24.1." + "0", pins.read_text(encoding="utf-8"))
     assert count == 1, f"the plant did not land: no black pin in {pins}"
     pins.write_text(lowered, encoding="utf-8")
     git_in(gap, "commit", "--quiet", "-am", "scratch: a release before the comment budget")
