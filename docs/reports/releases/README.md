@@ -70,6 +70,11 @@ to create.
 - [the window](v0.93.0/WINDOW.md)
 - [repository-report.md](v0.93.0/repository-report.md)
 
+## v0.104.2
+
+- [the window](v0.104.2/WINDOW.md)
+- [repository-report.md](v0.104.2/repository-report.md)
+
 ## v0.104.1
 
 - [the window](v0.104.1/WINDOW.md)
