@@ -130,7 +130,7 @@ The tooling lives in `.claude/` and is omitted by `--agent none`:
 | Permission allowlist | `settings.json` — pre-approved git/gh/lint/CLI calls | C |
 | Session bootstrap | `.claude/hooks/session-start.sh` installs the host toolchain in remote sessions | C |
 | Subagents | `implementer` · `tester` · `documenter` | A |
-| Skills | `/implement` (plan → code → tests → docs → filed) · `/release` (phased, stops for a human) | A |
+| Skills | `/implement` (plan → code → tests → docs → filed) · `/release` (phased, stops for a human) · `/report-triage` (findings → re-checked → filed) | A |
 
 </details>
 
