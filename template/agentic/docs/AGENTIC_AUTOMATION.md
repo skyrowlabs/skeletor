@@ -48,7 +48,8 @@ a `gh issue list`. An empty lane is `declined`, with a ledger row and a
 heartbeat; a lane GitHub could not answer for is `failed`, because "I could not
 look" is not "empty". An issue that already has an open draft from its drainer,
 or that has failed three times, is skipped. The attempt count is a marker comment
-on the issue itself.
+on the issue itself. A run the account's usage cap stopped is `failed` but spends no
+attempt, because nobody looked at the issue.
 
 `dep-migrate` drains a different queue, and it also ships switched off.
 `dependabot-auto-merge.yml` merges patches, minors and dev-tool majors itself,
