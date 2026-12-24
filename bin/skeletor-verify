@@ -13346,9 +13346,8 @@ def maintain_summary_gate() -> List[Result]:
     is reported and nothing about how one is reached — not a guess: putting a
     hardcoded `True` back into `pin_verdict` left the layer above green. So the
     second layer replaces the tool `pin_verdict` reads with one whose every
-    finding is `unknown`, and `declared_upstreams` with one that declares
-    nothing. The CI half needs no equivalent, since `main` reads the conclusion
-    directly and the reporting layer covers it.
+    finding is `unknown`, `declared_upstreams` with one that declares nothing,
+    and `gh`'s run list with ones whose newest run has no verdict yet (#24).
 
     A real run is deliberately never made here — that would make this a test of
     the network — and every plant above was executed against this gate before it
@@ -13425,9 +13424,8 @@ def maintain_summary_gate() -> List[Result]:
     # one layer down: the tool `pin_verdict` reads is replaced with one whose
     # every finding is `unknown`, and the verdict must come back unmeasured.
     #
-    # `upstream_verdict` takes the same treatment through `declared_upstreams`.
-    # The CI half needs none: `main` reads `conclusion == "success"` directly,
-    # which the report assertions above already cover.
+    # `upstream_verdict` takes the same treatment through `declared_upstreams`,
+    # and `ci_verdict` through the run list `gh` prints.
     loader = importlib.machinery.SourceFileLoader("_maintain_derivation", str(maintain))
     module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     sys.modules[loader.name] = module
@@ -13484,6 +13482,35 @@ def maintain_summary_gate() -> List[Result]:
             behind, _detail, measured = module.self_standing(recorded, newest)
             if (behind, measured) != want:
                 findings.append(f"self_standing({recorded!r}, {newest!r}) gave {(behind, measured)}, not {want}")
+
+        # The CI verdict is the newest run that reached one. The stub honours
+        # `--limit`, so asking for a single run is answered with a single run.
+        module.shutil = types.SimpleNamespace(which=lambda _name: "gh")
+        for conclusions, want in (
+            (["success"], "success"),
+            (["", "success"], "success"),
+            (["", "failure", "success"], "failure"),
+            (["cancelled", "success"], "success"),
+            (["cancelled", "failure"], "failure"),
+            (["failure", "success"], "failure"),
+            (["timed_out", "success"], "timed_out"),
+            (["", "cancelled"], "unknown"),
+            ([""], "unknown"),
+            ([], "unknown"),
+        ):
+            listed = [
+                {
+                    "status": "completed" if conclusion else "in_progress",
+                    "conclusion": conclusion,
+                    "displayTitle": f"run {index}",
+                    "url": f"https://example.invalid/{index}",
+                }
+                for index, conclusion in enumerate(conclusions)
+            ]
+            module.run = lambda cmd, listed=listed: (0, json.dumps(listed[: int(cmd[cmd.index("--limit") + 1])]))
+            got = module.ci_verdict()[0]
+            if got != want:
+                findings.append(f"ci_verdict over runs concluding {conclusions} gave {got!r}, not {want!r}")
     finally:
         sys.modules.pop(loader.name, None)
 
