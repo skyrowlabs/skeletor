@@ -54,7 +54,7 @@ one contributor — in which case you do not need a shell.
 ### The `--agent` dimension, orthogonal to all three
 
 `--agent claude` (the default) adds one vendor's tooling: `.claude/settings.json`,
-a session-start hook, and at `agentic` three subagents and two skills.
+a session-start hook, and at `agentic` three subagents and three skills.
 `--agent none` omits all of it.
 
 What it does **not** touch is `docs/rules/` — commits, docs, testing, output and
@@ -99,6 +99,7 @@ for on a Tuesday** — dependency drift, doc rot, an ageing backlog, test gaps.
 | `.claude/agents/*.md`              | Focused subagents: implementer, tester, documenter          |
 | `/implement` skill                 | A plan driven end-to-end and **filed**, not just written    |
 | `/release` skill                   | A release as a phased state machine that stops for a human  |
+| `/report-triage` skill             | A report's findings re-checked, deduped and filed, not left unread |
 | `template/agentic/scripts/reporting/jobs.py` | One registry generating crontab + CLI + status viewer       |
 | One argv template for triage       | The agent is config, not a hardcode — with the contract an adapter must meet |
 | `agent_runner` + `run_ledger`      | Collection/triage split, blast-radius policy, outcome rails |
