@@ -152,11 +152,13 @@ def test_allowlist_names_real_jobs():
     assert not unknown, f"Allowlist names jobs that do not exist: {sorted(unknown)} — a stale exemption"
 
 
-def test_crontab_block_sets_path():
+def test_crontab_block_sets_path(monkeypatch):
     """cron does not give you your login PATH. A job that works in your shell
     and not under cron is almost always this — and it fails by not finding the
     interpreter, which reads as a broken job rather than a broken PATH."""
-    assert "PATH=" in crontab_block()
+    path = "/custom/bin:/usr/bin"
+    monkeypatch.setenv("PATH", path)
+    assert f"PATH={path}" in crontab_block()
 
 
 SIBLING = "\n".join(
@@ -186,6 +188,18 @@ def test_install_replaces_this_trees_block_and_strays_in_place(monkeypatch, tmp_
     merged = merged_crontab(f"{stale}{SIBLING}\n{ours}\n")
     assert merged == crontab_block() + SIBLING + "\n"
     assert merged_crontab(merged) == merged
+
+
+def test_reinstall_keeps_the_installed_path(monkeypatch):
+    installed_path = "/usr/local/bin:/usr/bin:/bin"
+    contaminated_path = "/other/project/.venv/bin:/agent/session/bin:/usr/bin"
+    monkeypatch.setenv("PATH", contaminated_path)
+    live = crontab_block().replace(f"PATH={contaminated_path}", f"PATH={installed_path}")
+
+    merged = merged_crontab(live)
+
+    assert f"PATH={installed_path}" in merged
+    assert contaminated_path not in merged
 
 
 def test_install_saves_the_crontab_it_replaces(monkeypatch, tmp_path):

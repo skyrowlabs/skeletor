@@ -188,6 +188,18 @@ def test_install_replaces_this_trees_block_and_strays_in_place(monkeypatch, tmp_
     assert merged_crontab(merged) == merged
 
 
+def test_reinstall_keeps_the_installed_path(monkeypatch):
+    installed_path = "/usr/local/bin:/usr/bin:/bin"
+    contaminated_path = "/other/project/.venv/bin:/agent/session/bin:/usr/bin"
+    monkeypatch.setenv("PATH", contaminated_path)
+    live = crontab_block().replace(f"PATH={contaminated_path}", f"PATH={installed_path}")
+
+    merged = merged_crontab(live)
+
+    assert f"PATH={installed_path}" in merged
+    assert contaminated_path not in merged
+
+
 def test_install_saves_the_crontab_it_replaces(monkeypatch, tmp_path):
     import subprocess
 
