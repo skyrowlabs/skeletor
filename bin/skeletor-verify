@@ -135,6 +135,20 @@ GIT_IDENTITY = {
 }
 
 
+#: What a CLI wrapper exports to find its own checkout, wrong for any other tree.
+WRAPPER_ENV = ("PYTHONPATH", "PYTHONSAFEPATH")
+
+
+def drop_wrapper_env() -> None:
+    """Forget the import path of whoever started this run, before anything is spawned.
+
+    From `os.environ` rather than in `subprocess_env`, because several gates
+    spawn without it. A gate that needs either variable passes it (skeletor#25).
+    """
+    for name in WRAPPER_ENV:
+        os.environ.pop(name, None)
+
+
 def subprocess_env(env_extra: Optional[dict] = None) -> dict:
     """The environment every subprocess here gets.
 
@@ -16857,6 +16871,7 @@ def _shard_arg_refuses(text: str) -> bool:
 
 
 def main() -> int:
+    drop_wrapper_env()
     scaffolder = load_scaffolder()
     all_tiers = sorted(scaffolder.TIERS)
     all_languages = sorted(scaffolder.LANGUAGE_OVERLAYS)
