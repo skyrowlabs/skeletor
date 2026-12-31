@@ -153,10 +153,19 @@ SOURCE_CAP = 3
 ATTEMPT_MARKER = "<!-- drain:attempt -->"
 MAX_ATTEMPTS = 3
 
+#: Added to that comment when the agent is not permitted to do the issue at all, so no
+#: attempt can succeed. The lane skips the issue whatever its count.
+NEEDS_PERSON_MARKER = "<!-- drain:needs-person -->"
+
 
 def attempts_spent(issue: dict) -> int:
     """How many drainer attempts an issue's `comments` record."""
     return sum(ATTEMPT_MARKER in (comment.get("body") or "") for comment in issue.get("comments") or [])
+
+
+def needs_person(issue: dict) -> bool:
+    """Whether a drainer handed this issue to a person, read from its `comments`."""
+    return any(NEEDS_PERSON_MARKER in (comment.get("body") or "") for comment in issue.get("comments") or [])
 
 
 def source_line(source: str) -> str:

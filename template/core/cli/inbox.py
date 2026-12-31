@@ -35,6 +35,7 @@ from scripts.lanes import (
     attempts_spent,
     drain_note,
     drainer_of,
+    needs_person,
     source_line,
 )
 
@@ -83,6 +84,7 @@ def read_lanes() -> dict[str, list[dict] | None]:
                     "source": source_of(issue.get("body", "")),
                     "age_days": age_days(issue.get("createdAt", "")),
                     "attempts": attempts_spent(issue),
+                    "needs_person": needs_person(issue),
                 }
                 for issue in issues
             ]
@@ -189,8 +191,13 @@ def capped(lanes: dict[str, list[dict] | None]) -> dict[str, int]:
 
 def _print_parked(lane: Lane, issues: list[dict]) -> None:
     """Name the issues this lane's drainer skips for good, which its own run reports as nothing workable."""
-    parked = [f"#{issue['number']}" for issue in issues if issue["attempts"] >= MAX_ATTEMPTS]
-    if parked and drainer_of(lane) is not None:
+    if drainer_of(lane) is None:
+        return
+    handed = [f"#{issue['number']}" for issue in issues if issue["needs_person"]]
+    if handed:
+        detail(f"  needs a person: {', '.join(handed)}")
+    parked = [f"#{i['number']}" for i in issues if i["attempts"] >= MAX_ATTEMPTS and not i["needs_person"]]
+    if parked:
         detail(f"  parked after {MAX_ATTEMPTS} attempts: {', '.join(parked)}")
         detail(f"  retry one with `./{{CLI}} report {lane.drainer_job} --issue <n>`")
 

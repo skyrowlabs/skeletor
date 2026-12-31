@@ -23,6 +23,8 @@ empty, and that is found by a `gh issue list`, never by an agent:
    A clean exit with no commit is `declined`, carrying the agent's reply; a
    non-zero exit is `failed`. A usage cap is `failed` too, but spends no attempt:
    the cap is the account's, and nobody looked at the issue.
+   A clean exit with no commit after a refused write under `.claude/` hands the
+   issue to a person: the comment is marked, and later runs name it and skip it.
 5. A failed issue ends the run, and so does a `RUN_BUDGET_S` that could not hold
    another whole agent run. The rest wait for the next run.
 
@@ -41,7 +43,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from scripts.lanes import ATTEMPT_MARKER, LANES_BY_KEY, MAX_ATTEMPTS, attempts_spent, source_line  # noqa: E402
+from scripts.lanes import (  # noqa: E402
+    ATTEMPT_MARKER,
+    LANES_BY_KEY,
+    MAX_ATTEMPTS,
+    NEEDS_PERSON_MARKER,
+    attempts_spent,
+    needs_person,
+    source_line,
+)
 from scripts.output import EXIT_REFUSED, fail, line, skip, step  # noqa: E402
 from scripts.paths import PROJECT_ROOT  # noqa: E402
 from scripts.reporting import agent_runner, run_ledger, shellout  # noqa: E402
@@ -72,6 +82,11 @@ class Issue:
     title: str
     body: str
     attempts: int
+    needs_person: bool = False
+
+    @property
+    def workable(self) -> bool:
+        return self.attempts < MAX_ATTEMPTS and not self.needs_person
 
 
 def _gh(*args: str):
@@ -118,14 +133,14 @@ def _has_draft(drain: Drain, number: int, heads: set[str]) -> bool:
 
 
 def _issue(raw: dict) -> Issue:
-    return Issue(raw["number"], raw.get("title", ""), raw.get("body") or "", attempts_spent(raw))
+    return Issue(raw["number"], raw.get("title", ""), raw.get("body") or "", attempts_spent(raw), needs_person(raw))
 
 
 def named(drain: Drain, number: int) -> Issue | str:
     """The issue asked for by number, or why it cannot be worked.
 
-    Spent attempts do not refuse it: the limit stops an unattended retry, and
-    this is a request.
+    Spent attempts or a hand-over to a person do not refuse it: those stop an
+    unattended retry, and this is a request.
     """
     label = LANES_BY_KEY[drain.lane_key].label
     viewed = _gh("issue", "view", str(number), "--json", "number,title,body,state,labels,comments,url")
@@ -147,7 +162,7 @@ def named(drain: Drain, number: int) -> Issue | str:
 def queue(drain: Drain) -> list[Issue] | None:
     """The lane's issues with no open draft, oldest first, or None when GitHub could not be read.
 
-    Issues whose attempts are spent are in it: `run` works none of them, and names them.
+    Issues that are not `workable` are in it: `run` works none of them, and names them.
     """
     label = LANES_BY_KEY[drain.lane_key].label
     listed = _gh(
@@ -231,12 +246,14 @@ def _off_base(branch: str, base_branch: str) -> str:
 
 
 def _parked(job_key: str, issues: list[Issue]) -> str:
-    """The clause naming issues whose attempts are spent, or empty: a parked lane must not read as an empty one."""
-    if not issues:
-        return ""
-    numbers = ", ".join(f"#{each.number}" for each in issues)
-    retry = f"`./{{CLI}} report {job_key} --issue <n>`"
-    return f"; parked after {MAX_ATTEMPTS} attempts: {numbers} ({retry} retries one)"
+    """The clauses naming issues no run will take, or empty: a parked lane must not read as an empty one."""
+    handed = ", ".join(f"#{each.number}" for each in issues if each.needs_person)
+    spent = ", ".join(f"#{each.number}" for each in issues if not each.needs_person and not each.workable)
+    said = f"; needs a person: {handed}" if handed else ""
+    if spent:
+        retry = f"`./{{CLI}} report {job_key} --issue <n>`"
+        said += f"; parked after {MAX_ATTEMPTS} attempts: {spent} ({retry} retries one)"
+    return said
 
 
 def run(drain: Drain, *, issue: int | None = None, base_branch: str = "{{BASE_BRANCH}}") -> int:
@@ -260,8 +277,8 @@ def run(drain: Drain, *, issue: int | None = None, base_branch: str = "{{BASE_BR
         issues = queue(drain)
         if issues is None:
             return finish("failed", "GitHub could not be read, so the lane's state is unknown")
-        parked = _parked(job.key, [each for each in issues if each.attempts >= MAX_ATTEMPTS])
-        issues = [each for each in issues if each.attempts < MAX_ATTEMPTS]
+        parked = _parked(job.key, issues)
+        issues = [each for each in issues if each.workable]
     if not issues:
         return finish("declined", f"the {lane} lane has nothing workable{parked}")
     issues = issues[: ISSUES_PER_RUN.get(job.key, DEFAULT_ISSUES_PER_RUN)]
@@ -286,6 +303,25 @@ def run(drain: Drain, *, issue: int | None = None, base_branch: str = "{{BASE_BR
         if code or not spent:
             return code
     return 0
+
+
+def _handover(stdout: str) -> str:
+    """Why only a person can do this issue, naming the paths, or empty when a retry could."""
+    paths = agent_runner.protected_writes(stdout)
+    return f"needs a person: the agent is not permitted to write {', '.join(paths)}" if paths else ""
+
+
+def _attempt_comment(job_key: str, issue: Issue, code: int, committed: bool, reply: str, handover: str) -> str:
+    """What the issue is told about one attempt. Its markers are what later runs count and skip by."""
+    said = (
+        f"{ATTEMPT_MARKER}\nAttempt {issue.attempts + 1} (the lane stops at {MAX_ATTEMPTS}) by `{job_key}`; "
+        f"agent exit {code}, {'committed' if committed else 'no commit'}."
+    )
+    if handover:
+        said += f"\n\n{NEEDS_PERSON_MARKER}\nThis {handover}. The lane will not retry it."
+    if reply:
+        said += "\n\nThe agent stopped without committing, and said:\n\n> " + reply[:3000].replace("\n", "\n> ")
+    return said
 
 
 def _work(drain: Drain, issue: Issue, finish, spent: dict, base_branch: str) -> int:
@@ -330,12 +366,8 @@ def _work(drain: Drain, issue: Issue, finish, spent: dict, base_branch: str) -> 
     # ("already fixed", "cannot reproduce"), so its reply is the verdict and is kept.
     stopped = ran.returncode == 0 and head_after == head_before
     reply = (agent_runner.said(ran.stdout).strip() or "(the agent said nothing)") if stopped else ""
-    comment = (
-        f"{ATTEMPT_MARKER}\nAttempt {issue.attempts + 1} (the lane stops at {MAX_ATTEMPTS}) by `{job.key}`; "
-        f"agent exit {ran.returncode}, {'committed' if head_after != head_before else 'no commit'}."
-    )
-    if stopped:
-        comment += "\n\nThe agent stopped without committing, and said:\n\n> " + reply[:3000].replace("\n", "\n> ")
+    handover = _handover(ran.stdout) if stopped else ""
+    comment = _attempt_comment(job.key, issue, ran.returncode, head_after != head_before, reply, handover)
     capped = agent_runner.hit_usage_cap(ran.returncode, ran.stdout, ran.stderr)
     if not capped:
         _gh("issue", "comment", str(issue.number), "--body", comment)
@@ -345,7 +377,8 @@ def _work(drain: Drain, issue: Issue, finish, spent: dict, base_branch: str) -> 
         _git("switch", base_branch)
         _git("branch", "-D", work_branch)
         if stopped:
-            return finish("declined", f"#{issue.number}: the agent stopped without a commit: {reply[:300]}", ran=True)
+            why = handover or f"the agent stopped without a commit: {reply[:300]}"
+            return finish("declined", f"#{issue.number}: {why}", ran=True)
         if capped:
             return finish("failed", f"#{issue.number}: stopped by the usage cap; no attempt spent", ran=True)
         said = ran.stderr.strip()[-300:] or "exited non-zero"

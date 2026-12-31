@@ -24,9 +24,10 @@ LABEL = LANES_BY_KEY["task"].label
 class World:
     """`gh`, `git` and the agent, answered from fields; every call is recorded."""
 
-    def __init__(self, issues=None, heads=(), gh_ok=True, agent_commits=True, reply="done", agent_code=0):
+    def __init__(self, issues=None, heads=(), gh_ok=True, agent_commits=True, reply="done", agent_code=0, denied=()):
         self.issues, self.heads, self.gh_ok, self.agent_commits = issues or [], list(heads), gh_ok, agent_commits
         self.reply, self.agent_code = reply, agent_code
+        self.denials = [{"tool_name": "Write", "tool_input": {"file_path": str(path)}} for path in denied]
         self.head, self.calls, self.agent_ran = "aaa", [], False
         self.recorded: list = []
 
@@ -47,7 +48,7 @@ class World:
             if self.agent_commits:
                 self.head = chr(ord(self.head[0]) + 1) * 3
             result = {"result": self.reply, "total_cost_usd": 1.5, "num_turns": 7, "usage": {"input_tokens": 4}}
-            out, code = json.dumps(result), self.agent_code
+            out, code = json.dumps({**result, "permission_denials": self.denials}), self.agent_code
         return subprocess.CompletedProcess(argv, code, out, "")
 
 
@@ -155,6 +156,56 @@ def test_a_usage_cap_fails_the_run_but_spends_no_attempt(world):
     assert not any(c[:3] == ["gh", "issue", "comment"] for c in made.calls)
     assert ["git", "branch", "-D", drain.branch_for(DRAIN, 1)] in made.calls
     assert made.recorded[0].outcome == "failed" and "usage cap" in made.recorded[0].reason
+
+
+SKILL = "template/.claude/skills/x/SKILL.md"
+
+
+def test_a_refused_write_under_claude_goes_to_a_person_and_is_not_retried(world):
+    made = world(issues=[issue(1)], agent_commits=False, denied=[agent_runner.PROJECT_ROOT / SKILL])
+    assert drain.run(DRAIN, base_branch="main") == 0
+    comment = next(c for c in made.calls if c[:3] == ["gh", "issue", "comment"])
+    body = comment[comment.index("--body") + 1]
+    assert "needs a person" in body and SKILL in body
+    assert made.recorded[0].outcome == "declined"
+    assert "needs a person" in made.recorded[0].reason and SKILL in made.recorded[0].reason
+
+    again = world(issues=[{**issue(1), "comments": [{"body": body}]}])
+    drain.run(DRAIN, base_branch="main")
+    assert not again.agent_ran and "needs a person: #1" in again.recorded[0].reason
+    assert "parked after" not in again.recorded[0].reason, "one attempt was made, not three"
+    drain.run(DRAIN, issue=1, base_branch="main")
+    assert again.agent_ran, "an issue asked for by number is still worked"
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        {"denied": ["src/a.py"], "agent_commits": False},
+        {"denied": [SKILL], "agent_commits": False, "agent_code": 1},
+        {"denied": [SKILL], "agent_commits": True},
+    ],
+)
+def test_only_a_clean_stop_on_a_protected_path_is_handed_over(world, case):
+    made = world(issues=[issue(1)], **case)
+    drain.run(DRAIN, base_branch="main")
+    comment = next(c for c in made.calls if c[:3] == ["gh", "issue", "comment"])
+    assert drain.NEEDS_PERSON_MARKER not in comment[comment.index("--body") + 1]
+
+
+@pytest.mark.parametrize(
+    ("denial", "paths"),
+    [
+        ({"tool_input": {"file_path": SKILL}}, [SKILL]),
+        ({"tool_input": {"file_path": str(agent_runner.PROJECT_ROOT / SKILL)}}, [SKILL]),
+        ({"tool_input": {"file_path": "/elsewhere/.claude/memory.md"}}, []),
+        ({"tool_input": {"command": "cat .claude/settings.json"}}, []),
+        ({"tool_input": None}, []),
+        ({}, []),
+    ],
+)
+def test_a_protected_write_is_a_file_under_claude_in_this_tree(denial, paths):
+    assert agent_runner.protected_writes(json.dumps({"permission_denials": [denial, denial]})) == paths
 
 
 def test_an_ordinary_failure_still_spends_an_attempt(world):

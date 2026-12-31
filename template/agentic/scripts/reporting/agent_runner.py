@@ -143,14 +143,42 @@ def usage(stdout: str) -> dict:
     }
 
 
-def refused(stdout: str) -> list[str]:
-    """The tools the agent was refused, from Claude's JSON result's `permission_denials`."""
+def _denials(stdout: str) -> list[dict]:
+    """The entries of Claude's JSON result's `permission_denials`; empty for any other output."""
     try:
         result = json.loads(stdout.strip().splitlines()[-1]) if stdout.strip() else {}
     except ValueError:
         return []
     denials = result.get("permission_denials") if isinstance(result, dict) else None
-    return [str(d.get("tool_name", "?")) for d in denials if isinstance(d, dict)] if isinstance(denials, list) else []
+    return [each for each in denials if isinstance(each, dict)] if isinstance(denials, list) else []
+
+
+def refused(stdout: str) -> list[str]:
+    """The tools the agent was refused."""
+    return [str(each.get("tool_name", "?")) for each in _denials(stdout)]
+
+
+#: The directory Claude Code guards even under `acceptEdits`, so no retry can write there.
+PROTECTED_DIR = ".claude"
+
+
+def protected_writes(stdout: str) -> list[str]:
+    """The files under a `.claude/` of this tree the agent was refused, relative to its root.
+
+    Read from a file tool's `file_path` only: a refused shell command that names the
+    directory may have been a read, and says nothing about what the work needs.
+    """
+    found: list[str] = []
+    for each in _denials(stdout):
+        given = each.get("tool_input")
+        name = given.get("file_path") if isinstance(given, dict) else None
+        path = PROJECT_ROOT / name if isinstance(name, str) else None
+        if path is None or not path.is_relative_to(PROJECT_ROOT):
+            continue
+        inside = path.relative_to(PROJECT_ROOT)
+        if PROTECTED_DIR in inside.parts and str(inside) not in found:
+            found.append(str(inside))
+    return found
 
 
 def said(stdout: str) -> str:

@@ -14,7 +14,15 @@ pytestmark = [pytest.mark.unit]
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.lanes import ATTEMPT_MARKER, LANES, MAX_ATTEMPTS, SESSION, SOURCE_CAP, source_line  # noqa: E402
+from scripts.lanes import (  # noqa: E402
+    ATTEMPT_MARKER,
+    LANES,
+    MAX_ATTEMPTS,
+    NEEDS_PERSON_MARKER,
+    SESSION,
+    SOURCE_CAP,
+    source_line,
+)
 from tests.shell import module  # noqa: E402
 
 inbox = module("inbox")
@@ -147,6 +155,16 @@ def test_an_issue_with_its_attempts_spent_is_named_only_where_a_drainer_skips_it
     assert "parked after 3 attempts: #5\n" in output and f"report {LANES[0].drainer_job} --issue" in output
     monkeypatch.setattr(inbox, "drainer_of", lambda lane: None)
     assert "parked" not in CliRunner().invoke(inbox.inbox, []).output
+
+
+def test_an_issue_only_a_person_can_do_is_named_apart_from_the_parked(quiet_gh, monkeypatch):
+    handed = {**issue(5), "comments": [{"body": NEEDS_PERSON_MARKER}]}
+    monkeypatch.setattr(inbox, "open_captures", lambda lane: [handed, issue(6)] if lane is LANES[0] else [])
+    monkeypatch.setattr(inbox, "drainer_of", lambda lane: object())
+    output = CliRunner().invoke(inbox.inbox, []).output
+    assert "needs a person: #5\n" in output and "parked" not in output
+    rows = json.loads(CliRunner().invoke(inbox.inbox, ["--json"]).output)["lanes"][LANES[0].key]
+    assert [row["needs_person"] for row in rows] == [True, False]
 
 
 def test_an_unread_lane_is_never_reported_as_an_empty_inbox(quiet_gh, monkeypatch):

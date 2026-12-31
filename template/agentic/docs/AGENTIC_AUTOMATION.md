@@ -52,6 +52,12 @@ or that has failed three times, is skipped; the second kind is named, here and i
 on the issue itself. A run the account's usage cap stopped is `failed` but spends no
 attempt, because nobody looked at the issue.
 
+Claude Code refuses a file write under any `.claude/` directory, even with
+`acceptEdits`, so an issue that delivers a skill or a subagent cannot be done by a
+drainer. When a run ends with no commit after such a refusal, the comment on the issue
+says it needs a person and names the path, and later runs skip it from the first
+attempt. Deleting that comment puts the issue back in the queue.
+
 A run stops at the first issue that fails, and does not start another when a whole
 agent run might not fit in `RUN_BUDGET_S`. To change how many it works, append
 `ISSUES_PER_RUN["agent-fix"] = 1` to `scripts/reporting/jobs.py`. To have one issue
